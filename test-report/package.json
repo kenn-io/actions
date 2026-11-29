@@ -8,14 +8,17 @@
     "node": ">=22"
   },
   "scripts": {
+    "build": "esbuild index.mjs --bundle --minify --platform=node --target=node24 --format=cjs --outfile=dist/index.cjs",
     "test": "node --test test/*.test.mjs",
     "typecheck": "tsc -p ."
   },
   "devDependencies": {
     "@types/node": "24.19.2",
+    "esbuild": "0.28.2",
     "typescript": "7.0.2"
   },
   "dependencies": {
+    "@actions/artifact": "6.3.1",
     "@actions/core": "3.0.1",
     "@actions/glob": "0.7.0"
   }

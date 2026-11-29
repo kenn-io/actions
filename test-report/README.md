@@ -10,10 +10,10 @@ whether the step passed or failed, so every run's timings are available.
 One artifact named `<kind>-<suite>-attempt-<run attempt>`, for example
 `gotestsum-linux-race-attempt-1`. It holds:
 
-- every file the `path` patterns match, laid out as `actions/upload-artifact`
-  lays them out;
-- `kenn-test-report.meta`, a one-line JSON file naming the job that ran the
-  tests:
+- every file the `path` patterns match, laid out relative to their common
+  directory (just as `actions/upload-artifact` lays them out);
+- `kenn-test-report.meta` at the archive root, a one-line JSON file naming the
+  job that ran the tests:
 
   ```json
   {"version":1,"kind":"gotestsum","suite":"linux-race","job_id":139201940086,"run_attempt":1}
@@ -21,8 +21,11 @@ One artifact named `<kind>-<suite>-attempt-<run attempt>`, for example
 
   `job_id` is the job's check run ID, which is also its ID in the GitHub
   Actions REST API, so a reader can look up the job's runner labels and result.
-  The action writes the file into the deepest directory that holds every
-  matched report, so the archive's layout does not change.
+
+Reports and metadata are staged in a temporary directory under `RUNNER_TEMP`
+and removed after upload, so the action never writes into the caller's
+workspace or report directories and works even when matched files only share
+`/` or live on different Windows drives.
 
 The action's `artifact-name` and `artifact-id` outputs name the upload. When no
 pattern matches a file, as when the test step never ran, the action uploads
@@ -51,21 +54,21 @@ failed test step still uploads its report.
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `suite` | required | Names the tests this report covers. Keep it the same across runs and run attempts: history is kept per suite, and a retry is matched to its earlier attempt by suite. A matrix job needs a suite per matrix entry, such as `linux-${{ matrix.shard }}`. |
-| `path` | required | Report files, one pattern per line. Patterns match as in `actions/upload-artifact`, with the same `@actions/glob` options: a directory names every file in it, `!` excludes, and hidden files are skipped. |
+| `path` | required | Report files, one pattern per line. Patterns match with `@actions/glob` using the same options as `actions/upload-artifact`: a directory names every file in it, `!` excludes, and hidden files are skipped. |
 | `kind` | `gotestsum` | Report format: `gotestsum` for `go test -json` events, `vitest` or `playwright` for their JSON reporters. |
-| `retention-days` | `30` | Days to keep the artifact. |
+| `retention-days` | `30` | Days to keep the artifact. Pass `0` to use the repository default. |
+| `job-id` | `${{ job.check_run_id }}` | Job check run ID written into `kenn-test-report.meta`. Callers leave this unset. |
 
-The metadata file is written to the directory `upload-artifact` archives from:
-the pattern's fixed leading directory, or the common directory of several
-patterns. That directory must be writable.
-
-The action runs on Linux, macOS, and Windows runners. It sets up the current
-Node LTS with `actions/setup-node`, which later steps in the job also see.
+The action runs directly on the GitHub Actions runner's built-in `node24`
+runtime with a bundled entrypoint, so it works on Linux, macOS, Windows, and
+container jobs without installing dependencies at runtime or altering the
+caller's `PATH`.
 
 Each artifact name must be unique within a workflow run, so two calls with the
 same kind and suite in one run fail. Remove any other upload step that uses the
 same name.
 
 The suite cannot contain `"`, `\`, `/`, `:`, `<`, `>`, `|`, `*`, `?`, or
-control characters. The action needs `job.check_run_id`, which GitHub
-Enterprise Server does not provide.
+control characters. Matched files cannot be named `kenn-test-report.meta`. The
+action needs `job.check_run_id`, which GitHub Enterprise Server does not
+provide.
