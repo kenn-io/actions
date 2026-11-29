@@ -16,6 +16,7 @@
       "postUpdateOptions": ["gomodUpdateImportPaths", "gomodTidy"]
     },
     {
+      "description": ["When test-report/package.json changes, rebuild test-report/dist/index.cjs with `npm run build` in test-report/ before merging."],
       "matchManagers": ["npm"],
       "groupName": "JavaScript dependencies",
       "groupSlug": "javascript-dependencies"

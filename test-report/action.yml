@@ -1,0 +1,31 @@
+name: Test report
+description: Save a test run's JSON report as an artifact, under the name CI monitoring reads.
+inputs:
+  suite:
+    description: Suite name. Keep it the same across runs and attempts of the same tests.
+    required: true
+  path:
+    description: Report files, one pattern per line, as for actions/upload-artifact.
+    required: true
+  kind:
+    description: Report format. One of gotestsum, vitest, or playwright.
+    required: false
+    default: gotestsum
+  retention-days:
+    description: Days to keep the artifact.
+    required: false
+    default: '30'
+  job-id:
+    description: >-
+      Job check run ID written into the report metadata. Defaults to the
+      running job's check_run_id; callers leave this unset.
+    required: false
+    default: ${{ job.check_run_id }}
+outputs:
+  artifact-name:
+    description: Name of the uploaded artifact, empty when no report file exists.
+  artifact-id:
+    description: ID of the uploaded artifact, empty when no report file exists.
+runs:
+  using: node24
+  main: dist/index.cjs
