@@ -3,6 +3,12 @@ import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as glob from "@actions/glob";
+import {
+  evaluateSlowTests,
+  formatSlowTestReport,
+  loadAllowlist,
+  parseReportFiles,
+} from "./duration.mjs";
 
 export const META_FILE = "kenn-test-report.meta";
 const KINDS = new Set(["gotestsum", "vitest", "playwright"]);
@@ -15,6 +21,9 @@ const KINDS = new Set(["gotestsum", "vitest", "playwright"]);
  *   attempt: string,
  *   patterns: string,
  *   retentionDays?: string,
+ *   maxTestSeconds?: string,
+ *   slowTestAllowlist?: string,
+ *   slowTestMode?: string,
  * }} ReportInput
  *
  * @typedef {{
@@ -61,12 +70,32 @@ export function validateInputs(input) {
     }
     retentionDays = parsed;
   }
+  const maxTestSecondsRaw = (input.maxTestSeconds ?? "").trim();
+  /** @type {number | undefined} */
+  let maxTestSeconds;
+  if (maxTestSecondsRaw !== "") {
+    const parsed = Number(maxTestSecondsRaw);
+    if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(maxTestSecondsRaw) || !Number.isFinite(parsed) || parsed <= 0) {
+      throw new Error(`max-test-seconds must be a positive number, not '${maxTestSecondsRaw}'`);
+    }
+    maxTestSeconds = parsed;
+  }
+  const slowTestModeRaw = (input.slowTestMode ?? "").trim() || "fail";
+  if (slowTestModeRaw !== "warn" && slowTestModeRaw !== "fail") {
+    throw new Error(`slow-test-mode must be warn or fail, not '${slowTestModeRaw}'`);
+  }
+  /** @type {"warn" | "fail"} */
+  const slowTestMode = slowTestModeRaw;
+  const slowTestAllowlist = (input.slowTestAllowlist ?? "").trim();
   return {
     kind,
     suite,
     jobId,
     attempt,
     retentionDays,
+    maxTestSeconds,
+    slowTestAllowlist,
+    slowTestMode,
     name: `${kind}-${suite}-attempt-${attempt}`,
     patterns: input.patterns,
   };
@@ -217,16 +246,24 @@ export async function findReports(patterns) {
 
 /**
  * Finds reports, stages them with kenn-test-report.meta in a temporary
- * directory, uploads the artifact, and always removes the staging directory.
+ * directory, uploads the artifact, removes the staging directory, and then
+ * enforces any configured per-test duration ceiling.
  * @param {ReportInput} input
  * @param {{
  *   uploader: ArtifactUploader,
  *   tempRoot?: string,
+ *   workspaceRoot?: string,
  *   info?: (message: string) => void,
+ *   warning?: (message: string) => void,
+ *   writeSummary?: (markdown: string) => Promise<void> | void,
+ *   onUploaded?: (artifact: { name: string, id: string }) => void,
  * }} options
  * @returns {Promise<{ uploaded: boolean, name: string, id: string, fileCount: number }>}
  */
-export async function uploadTestReport(input, { uploader, tempRoot, info = () => {} }) {
+export async function uploadTestReport(
+  input,
+  { uploader, tempRoot, workspaceRoot, info = () => {}, warning = () => {}, writeSummary, onUploaded }
+) {
   const validated = validateInputs(input);
   const { files, searchPaths } = await findReports(validated.patterns);
   if (files.length === 0) {
@@ -239,6 +276,7 @@ export async function uploadTestReport(input, { uploader, tempRoot, info = () =>
   await mkdir(baseTemp, { recursive: true });
   const stageDir = await mkdtemp(path.join(baseTemp, "kenn-test-report-"));
 
+  let id = "";
   try {
     /** @type {string[]} */
     const stagedFiles = [];
@@ -267,12 +305,58 @@ export async function uploadTestReport(input, { uploader, tempRoot, info = () =>
     }
 
     const response = await uploader.uploadArtifact(validated.name, stagedFiles, stageDir, uploadOptions);
-    const id = response.id !== undefined ? String(response.id) : "";
+    id = response.id !== undefined ? String(response.id) : "";
     info(
       `Uploaded ${validated.name} (${entries.length} report file${entries.length === 1 ? "" : "s"}, artifact ID ${id || "unknown"}).`
     );
-    return { uploaded: true, name: validated.name, id, fileCount: entries.length };
+    onUploaded?.({ name: validated.name, id });
   } finally {
     await rm(stageDir, { recursive: true, force: true });
   }
+
+  if (validated.maxTestSeconds !== undefined) {
+    const resolvedWorkspaceRoot = workspaceRoot ?? process.env.GITHUB_WORKSPACE ?? process.cwd();
+    const allowlistPath =
+      validated.slowTestAllowlist !== ""
+        ? path.isAbsolute(validated.slowTestAllowlist)
+          ? validated.slowTestAllowlist
+          : path.resolve(resolvedWorkspaceRoot, validated.slowTestAllowlist)
+        : "";
+    const allowlistPatterns = allowlistPath !== "" ? await loadAllowlist(allowlistPath) : [];
+    const tests = await parseReportFiles(
+      validated.kind,
+      entries.map((entry) => entry.source),
+      { workspaceRoot: resolvedWorkspaceRoot }
+    );
+    const evaluation = evaluateSlowTests(tests, {
+      maxTestSeconds: validated.maxTestSeconds,
+      allowlistPatterns,
+    });
+    if (evaluation.violations.length === 0) {
+      const noun = evaluation.totalTests === 1 ? "test" : "tests";
+      const allowNote =
+        evaluation.allowlistedCount > 0 ? `, ${evaluation.allowlistedCount} allowlisted` : "";
+      info(
+        `Checked ${evaluation.totalTests} ${noun} against ${validated.maxTestSeconds}s ceiling (0 violations${allowNote}).`
+      );
+    } else {
+      const { message, summary } = formatSlowTestReport({
+        suite: validated.suite,
+        maxTestSeconds: validated.maxTestSeconds,
+        mode: validated.slowTestMode,
+        violations: evaluation.violations,
+        allowlistedCount: evaluation.allowlistedCount,
+      });
+      if (writeSummary) {
+        await writeSummary(summary);
+      }
+      if (validated.slowTestMode === "warn") {
+        warning(message);
+      } else {
+        throw new Error(message);
+      }
+    }
+  }
+
+  return { uploaded: true, name: validated.name, id, fileCount: entries.length };
 }

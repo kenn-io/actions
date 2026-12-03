@@ -21,6 +21,25 @@ inputs:
       running job's check_run_id; callers leave this unset.
     required: false
     default: ${{ job.check_run_id }}
+  max-test-seconds:
+    description: >-
+      Maximum elapsed duration in seconds allowed for any single test case.
+      Leave empty to disable the duration ceiling check.
+    required: false
+    default: ''
+  slow-test-allowlist:
+    description: >-
+      Optional path to a checked-in allowlist file (line-based patterns or a
+      JSON array of patterns) for legacy slow tests excluded from the ceiling
+      check.
+    required: false
+    default: ''
+  slow-test-mode:
+    description: >-
+      Action to take when a non-allowlisted test exceeds max-test-seconds.
+      One of warn or fail.
+    required: false
+    default: fail
 outputs:
   artifact-name:
     description: Name of the uploaded artifact, empty when no report file exists.
