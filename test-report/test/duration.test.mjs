@@ -218,17 +218,27 @@ test("parsePlaywrightReport rejects invalid report structure", () => {
 test("parseReportFiles keeps maximum elapsed duration across retries and multiple report files", async () => {
   const dir = await createFixture({
     "part1.json": [
-      '{"Action":"fail","Package":"example.com/a","Test":"TestRetry","Elapsed":8.5}',
-      '{"Action":"pass","Package":"example.com/a","Test":"TestRetry","Elapsed":0.3}',
+      '{"Action":"fail","Package":"example.com/a","Test":"TestRetry","Elapsed":0.3}',
+      '{"Action":"fail","Package":"example.com/a","Test":"TestRetry","Elapsed":6.0}',
+      '{"Action":"pass","Package":"example.com/a","Test":"TestRetry","Elapsed":0.2}',
+      '{"Action":"fail","Package":"example.com/a","Test":"TestSingleFileRetry","Elapsed":0.3}',
+      '{"Action":"fail","Package":"example.com/a","Test":"TestSingleFileRetry","Elapsed":6.0}',
+      '{"Action":"pass","Package":"example.com/a","Test":"TestSingleFileRetry","Elapsed":0.2}',
     ].join("\n"),
-    "part2.json": '{"Action":"pass","Package":"example.com/a","Test":"TestRetry","Elapsed":1.2}\n',
+    "part2.json": [
+      '{"Action":"fail","Package":"example.com/a","Test":"TestRetry","Elapsed":8.5}',
+      '{"Action":"pass","Package":"example.com/a","Test":"TestRetry","Elapsed":1.2}',
+    ].join("\n"),
   });
   try {
     const tests = await parseReportFiles("gotestsum", [
       path.join(dir, "part1.json"),
       path.join(dir, "part2.json"),
     ]);
-    assert.deepEqual(tests, [{ location: "example.com/a", name: "TestRetry", elapsedSeconds: 8.5 }]);
+    assert.deepEqual(tests, [
+      { location: "example.com/a", name: "TestRetry", elapsedSeconds: 8.5 },
+      { location: "example.com/a", name: "TestSingleFileRetry", elapsedSeconds: 6.0 },
+    ]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
