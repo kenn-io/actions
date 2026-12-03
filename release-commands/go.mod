@@ -7,7 +7,7 @@ require (
 	github.com/spf13/pflag v1.1.0
 	github.com/stretchr/testify v1.12.1
 	github.com/yuin/goldmark/v2 v2.1.16
-	go.kenn.io/kit v0.62.0
+	go.kenn.io/kit v0.63.0
 	mvdan.cc/sh/v3 v3.14.1
 )
 
