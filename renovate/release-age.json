@@ -35,6 +35,7 @@
       "minimumReleaseAge": null,
       "prCreation": "immediate",
       "prConcurrentLimit": 0,
+      "branchConcurrentLimit": 0,
       "schedule": ["at any time"]
     }
   ]
