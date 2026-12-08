@@ -38,9 +38,8 @@ The preset does the following:
   `ghcr.io/kenn-io/*` images) from the wait and from the repository's schedule.
 - Opens kenn-io-only pull requests when Renovate creates their update branches
   and bypasses the concurrent PR and branch limits for those updates. A mixed
-  group generally takes PR timing from its alphabetically first dependency, except that
-  updates with file replacement positions take precedence. Put kenn-io updates
-  in a separate group to keep third-party timing from delaying them. Their PRs
+  group can inherit PR-opening timing from a third-party package, often the
+  alphabetically first. Keep kenn-io updates in a separate group. Their PRs
   and branches still count toward the shared limits for other groups. When a
   group includes a kenn-io update, its whole branch bypasses both limits,
   including its other updates.

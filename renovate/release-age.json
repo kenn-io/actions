@@ -24,7 +24,7 @@
       "allowedVersions": "!/^(7\\.0\\.)/"
     },
     {
-      "description": "Renovate opens kenn-io-only pull requests when it creates their update branches, bypassing the release-age wait, weekly window, and concurrent PR and branch limits. Mixed groups generally take PR timing from the alphabetically first dependency, except updates with file replacement positions take precedence. Keep kenn-io updates in a separate group to avoid inheriting third-party PR timing. A group containing a kenn-io update bypasses both limits for the whole branch. Its PR and branch still count toward the shared limits for other groups.",
+      "description": "Renovate opens kenn-io-only pull requests when it creates their update branches, bypassing the release-age wait, weekly window, and concurrent PR and branch limits. A mixed group can inherit PR-opening timing from a third-party package, often the alphabetically first. Keep kenn-io updates in a separate group. A group containing a kenn-io update bypasses both limits for the whole branch. Its PR and branch still count toward the shared limits for other groups.",
       "matchPackageNames": [
         "kenn-io/**",
         "github.com/kenn-io/**",
