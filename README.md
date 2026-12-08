@@ -38,7 +38,7 @@ The preset does the following:
   `ghcr.io/kenn-io/*` images) from the wait and from the repository's schedule.
 - Opens kenn-io pull requests immediately and bypasses the concurrent PR and
   branch limits for those updates. Their PRs and branches still count toward the
-  shared limits for other updates. When a group includes a kenn-io update, its
+  shared limits for other groups. When a group includes a kenn-io update, its
   whole branch bypasses both limits, including its other updates.
 - Exempts security fixes from the wait and the schedule.
 - Lets a lock file refresh (`lockFileMaintenance`) for npm, pnpm, Yarn, or Bun
