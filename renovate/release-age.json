@@ -24,7 +24,7 @@
       "allowedVersions": "!/^(7\\.0\\.)/"
     },
     {
-      "description": "kenn-io releases open immediately, bypassing the release-age wait, weekly window, and concurrent PR and branch limits. Their PRs and branches still count toward the shared limits for other updates.",
+      "description": "kenn-io releases open immediately, bypassing the release-age wait, weekly window, and concurrent PR and branch limits. A group containing a kenn-io update bypasses both limits for the whole branch. Its PR and branch still count toward the shared limits for other updates.",
       "matchPackageNames": [
         "kenn-io/**",
         "github.com/kenn-io/**",
