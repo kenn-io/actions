@@ -37,12 +37,13 @@ The preset does the following:
   `github.com/kenn-io/*` modules, `@kenn-io/*` packages, and
   `ghcr.io/kenn-io/*` images) from the wait and from the repository's schedule.
 - Opens kenn-io-only pull requests when Renovate creates their update branches
-  and bypasses the concurrent PR and branch limits for those updates. Put
-  kenn-io updates in a separate group to keep mixed groups from inheriting
-  third-party PR timing. Their PRs and branches still count toward the shared
-  limits for other groups. When a group
-  includes a kenn-io update, its whole branch bypasses both limits, including
-  its other updates.
+  and bypasses the concurrent PR and branch limits for those updates. A mixed
+  group generally takes PR timing from its alphabetically first dependency, except that
+  updates with file replacement positions take precedence. Put kenn-io updates
+  in a separate group to keep third-party timing from delaying them. Their PRs
+  and branches still count toward the shared limits for other groups. When a
+  group includes a kenn-io update, its whole branch bypasses both limits,
+  including its other updates.
 - Exempts security fixes from the wait and the schedule.
 - Lets a lock file refresh (`lockFileMaintenance`) for npm, pnpm, Yarn, or Bun
   open without a release timestamp. A refresh has no timestamp of its own, so
