@@ -24,10 +24,31 @@
       "allowedVersions": "!/^(7\\.0\\.)/"
     },
     {
-      "description": "Hold HashiCorp OpenTofu/Terraform provider updates during the HCSEC-2026-64 CI compromise investigation until HashiCorp clears release signing and resumes normal releases.",
+      "description": "Hold HashiCorp OpenTofu/Terraform provider updates during the HCSEC-2026-64 CI investigation until HashiCorp clears release signing and resumes normal releases.",
       "matchDatasources": ["terraform-provider"],
       "matchPackageNames": ["/^hashicorp\\//"],
       "enabled": false
+    },
+    {
+      "description": "Cap affected HashiCorp OpenTofu/Terraform providers at their latest pre-Dec-5 releases during HCSEC-2026-64 so vulnerability alerts or repo overrides cannot propose later versions.",
+      "matchDatasources": ["terraform-provider"],
+      "matchPackageNames": ["hashicorp/aws"],
+      "allowedVersions": "<=6.75.0"
+    },
+    {
+      "matchDatasources": ["terraform-provider"],
+      "matchPackageNames": ["hashicorp/azurerm"],
+      "allowedVersions": "<=5.16.0"
+    },
+    {
+      "matchDatasources": ["terraform-provider"],
+      "matchPackageNames": ["hashicorp/google", "hashicorp/google-beta"],
+      "allowedVersions": "<=8.12.0"
+    },
+    {
+      "matchDatasources": ["terraform-provider"],
+      "matchPackageNames": ["hashicorp/hcp"],
+      "allowedVersions": "<=0.115.0"
     },
     {
       "description": "Renovate opens kenn-io-only pull requests when it creates their update branches, bypassing the release-age wait, weekly window, and concurrent PR and branch limits. A mixed group can inherit PR-opening timing from a third-party package, often the alphabetically first. Keep kenn-io updates in a separate group. A group containing a kenn-io update bypasses both limits for the whole branch. Its PR and branch still count toward the shared limits for other groups.",
