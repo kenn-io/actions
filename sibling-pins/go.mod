@@ -1,6 +1,6 @@
 module go.kenn.io/actions/sibling-pins
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/cenkalti/backoff/v7 v7.0.1
