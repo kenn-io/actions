@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -69,12 +70,15 @@ var (
 	// GNU Make assignment operators).
 	makeAssignmentLine = regexp.MustCompile(`^([ \t]*)(?:(?:override|export|private)[ \t]+)*([A-Za-z0-9_]+)([ \t]*)(:{1,3}=|\?=|\+=|!=|=)[ \t]*([^\r\n]*?)[ \t]*$`)
 	// A target-specific variable override such as `lint: KIT_VERSION := ...`.
-	makeTargetVarLine = regexp.MustCompile(`^[^ \t#:=][^:#=\r\n]*:[ \t]*(?:(?:override|export|private)[ \t]+)*([A-Za-z0-9_]+)[ \t]*(:{1,3}=|\?=|\+=|!=|=)`)
+	makeTargetVarLine = regexp.MustCompile(`^ *[^ \t#:=][^:#=\r\n]*:[ \t]*(?:(?:override|export|private)[ \t]+)*([A-Za-z0-9_]+)[ \t]*(:{1,3}=|\?=|\+=|!=|=)[ \t]*([^\r\n]*?)[ \t]*$`)
 	// A Make rule line (target: prerequisites) so tab-indented shell recipes
 	// following a rule are distinguished from tab-indented conditional assignments.
-	makeRuleLine  = regexp.MustCompile(`^[^ \t#:=][^=\r\n]*:(?:[^=]|$)`)
-	makeReference = regexp.MustCompile(`\$[({]([A-Za-z0-9_]+)[)}]`)
-	makeExactRef  = regexp.MustCompile(`^\$[({]([A-Za-z0-9_]+)[)}]$`)
+	makeRuleLine = regexp.MustCompile(`^ *[^ \t#:=][^=\r\n]*:(?:[^=]|$)`)
+	// Make conditional directives that may appear inside a rule's recipe without
+	// ending the rule.
+	makeConditionalLine = regexp.MustCompile(`^ *(?:ifeq|ifneq|ifdef|ifndef|else|endif)(?:[ \t(]|$)`)
+	makeReference       = regexp.MustCompile(`\$[({]([A-Za-z0-9_]+)[)}]`)
+	makeExactRef        = regexp.MustCompile(`^\$[({]([A-Za-z0-9_]+)[)}]$`)
 	// A Make variable used as the prefix of a go run/install @VERSION reference.
 	makeModuleRunRef = regexp.MustCompile(`\$[({]([A-Za-z0-9_]+)[)}][A-Za-z0-9._/-]*@`)
 	safeRef          = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
@@ -278,31 +282,33 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 	literalVars := map[string]string{}
 	shellVars := map[string]string{}
 	seenVars := map[string]bool{}
-	siblingModuleVars := map[string]bool{}
+	rawAssignments := map[string][]string{}
 	invalidateVar := func(key string) {
 		seenVars[key] = true
 		delete(literalVars, key)
 		delete(shellVars, key)
 	}
 
-	seenRule := false
+	inRecipe := false
 	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if match := makeTargetVarLine.FindStringSubmatch(line); match != nil {
+			rawAssignments[match[1]] = append(rawAssignments[match[1]], match[3])
 			invalidateVar(match[1])
-			seenRule = true
+			inRecipe = false
 			continue
 		}
 		if match := makeAssignmentLine.FindStringSubmatch(line); match != nil {
 			indent, key, preOpSpace, op, value := match[1], match[2], match[3], match[4], match[5]
-			if strings.HasPrefix(value, "go.kenn.io/") {
-				siblingModuleVars[key] = true
-			}
 			isTabIndented := strings.Contains(indent, "\t")
 			// After a rule line, a tab-indented `VAR=val cmd` with no space
 			// before `=` is a shell recipe command rather than a Make assignment.
-			if isTabIndented && seenRule && op == "=" && preOpSpace == "" {
+			if isTabIndented && inRecipe && op == "=" && preOpSpace == "" {
 				continue
+			}
+			rawAssignments[key] = append(rawAssignments[key], value)
+			if !isTabIndented {
+				inRecipe = false
 			}
 			if isTabIndented || seenVars[key] || op == "+=" || op == "!=" {
 				invalidateVar(key)
@@ -318,18 +324,72 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 			continue
 		}
 		if makeRuleLine.MatchString(line) {
-			seenRule = true
+			inRecipe = true
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "\t") && trimmed != "" && !strings.HasPrefix(trimmed, "#") && !makeConditionalLine.MatchString(line) {
+			inRecipe = false
 		}
 	}
 
-	// Expand single-token module-path variables (such as KIT_MODULE := go.kenn.io/kit)
-	// so go run $(KIT_MODULE)/cmd/tool@$(KIT_VERSION) is checked too.
-	moduleVars := map[string]string{}
-	for k, v := range literalVars {
-		if strings.HasPrefix(v, "go.kenn.io/") {
-			moduleVars[k] = v
+	// Resolve nested single-token literal variables (bounded for cycles) so both
+	// `KIT_MODULE := go.kenn.io/kit` and `KIT_MODULE := $(BASE)` expand cleanly.
+	resolvedLiterals := maps.Clone(literalVars)
+	for range len(resolvedLiterals) {
+		changed := false
+		for k, v := range resolvedLiterals {
+			next := expandLiteralVars(v, resolvedLiterals)
+			if next != v {
+				resolvedLiterals[k] = next
+				changed = true
+			}
+		}
+		if !changed {
+			break
 		}
 	}
+
+	moduleVars := map[string]string{}
+	siblingModuleVars := map[string]bool{}
+	for k, v := range resolvedLiterals {
+		if strings.HasPrefix(v, "go.kenn.io/") && !makeReference.MatchString(v) {
+			moduleVars[k] = v
+			siblingModuleVars[k] = true
+		}
+	}
+	for k, values := range rawAssignments {
+		for _, v := range values {
+			if strings.HasPrefix(v, "go.kenn.io/") {
+				siblingModuleVars[k] = true
+				break
+			}
+		}
+	}
+	for range len(rawAssignments) {
+		changed := false
+		for k, values := range rawAssignments {
+			if siblingModuleVars[k] {
+				continue
+			}
+			for _, v := range values {
+				for _, ref := range makeReference.FindAllStringSubmatch(v, -1) {
+					if siblingModuleVars[ref[1]] {
+						siblingModuleVars[k] = true
+						changed = true
+						break
+					}
+				}
+				if siblingModuleVars[k] {
+					break
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+
 	expanded := data
 	if len(moduleVars) > 0 {
 		expanded = []byte(expandLiteralVars(string(data), moduleVars))
@@ -351,17 +411,17 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 		var version string
 		if refMatch := makeExactRef.FindStringSubmatch(rawVersion); refMatch != nil {
 			if cmd, ok := shellVars[refMatch[1]]; ok {
-				resolved, ok := resolveShellVersion(makefileDir, repo, expandLiteralVars(cmd, literalVars), index)
+				resolved, ok := resolveShellVersion(makefileDir, repo, expandLiteralVars(cmd, resolvedLiterals), index)
 				if !ok {
 					pins.add(Pin{}, fmt.Errorf("%s: unsupported revision %q from $(shell %s)", source, rawVersion, cmd))
 					continue
 				}
 				version = resolved
 			} else {
-				version = expandLiteralVars(rawVersion, literalVars)
+				version = expandLiteralVars(rawVersion, resolvedLiterals)
 			}
 		} else {
-			version = expandLiteralVars(rawVersion, literalVars)
+			version = expandLiteralVars(rawVersion, resolvedLiterals)
 		}
 		ref, err := goRef(version)
 		if err != nil {
@@ -604,7 +664,11 @@ func resolveGoListVersion(makefileDir, repo string, words []string, index *pinIn
 		return "", false
 	}
 	modPath := positional[0]
-	modRepo, modDir, ok := siblingRepo(modPath)
+	prefix, _, ok := module.SplitPathVersion(modPath)
+	if !ok {
+		return "", false
+	}
+	modRepo, modDir, ok := siblingRepo(prefix)
 	if !ok || modRepo != repo || modDir != "" {
 		return "", false
 	}
@@ -636,6 +700,9 @@ func resolveCustomGCLVersion(makefileDir, repo string, words []string, index *pi
 		loc := re.FindStringSubmatchIndex(line)
 		if loc == nil {
 			continue
+		}
+		if len(loc) < 4 || loc[2] < 0 || loc[3] < 0 {
+			return "", false
 		}
 		outputs = append(outputs, line[:loc[0]]+line[loc[2]:loc[3]]+line[loc[1]:])
 	}
