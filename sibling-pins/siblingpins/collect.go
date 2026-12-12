@@ -68,8 +68,9 @@ var (
 	// A Makefile variable assignment line (including optional modifiers and all
 	// GNU Make assignment operators).
 	makeAssignmentLine = regexp.MustCompile(`^([ \t]*)(?:(?:override|export|private)[ \t]+)*([A-Za-z0-9_]+)([ \t]*)(:{1,3}=|\?=|\+=|!=|=)[ \t]*([^\r\n]*?)[ \t]*$`)
-	// A target-specific variable override such as `lint: KIT_VERSION := ...`.
-	makeTargetVarLine = regexp.MustCompile(`^ *[^ \t#:=][^:#=\r\n]*:[ \t]*(?:(?:override|export|private)[ \t]+)*([A-Za-z0-9_]+)[ \t]*(:{1,3}=|\?=|\+=|!=|=)[ \t]*([^\r\n]*?)[ \t]*$`)
+	// A target-specific variable override such as `lint: KIT_VERSION := ...`
+	// or double-colon `lint:: KIT_VERSION := ...`.
+	makeTargetVarLine = regexp.MustCompile(`^ *[^ \t#:=][^:#=\r\n]*:{1,2}[ \t]*(?:(?:override|export|private)[ \t]+)*([A-Za-z0-9_]+)[ \t]*(:{1,3}=|\?=|\+=|!=|=)[ \t]*([^\r\n]*?)[ \t]*$`)
 	// A Make rule line (target: prerequisites) so tab-indented shell recipes
 	// following a rule are distinguished from tab-indented conditional assignments.
 	makeRuleLine = regexp.MustCompile(`^ *[^ \t#:=][^=\r\n]*:(?:[^=]|$)`)
@@ -408,7 +409,8 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 
 	makefileDir := path.Dir(name)
 	var pins pinList
-	// Reject ambiguous sibling module-path variables referenced in a @VERSION pin.
+	// Reject ambiguous sibling module-path variables referenced in a @VERSION pin,
+	// as well as any remaining unresolved variable in a go.kenn.io/...@ package path.
 	for _, match := range makeModuleRunRef.FindAllSubmatch(expanded, -1) {
 		key := string(match[1])
 		if key == "" {
@@ -416,6 +418,12 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 		}
 		if siblingModuleVars[key] {
 			pins.add(Pin{}, fmt.Errorf("%s: ambiguous sibling module variable %q in %s", name, key, match[0]))
+		}
+	}
+	for _, token := range goRunToken.FindAll(expanded, -1) {
+		pkg := string(token[:len(token)-1])
+		if strings.Contains(pkg, "$") {
+			pins.add(Pin{}, fmt.Errorf("%s: unsupported variable in package path %q", name, pkg))
 		}
 	}
 	for _, match := range goRunPin.FindAllSubmatch(expanded, -1) {
@@ -542,8 +550,11 @@ func hasGoModSelectionOverride(rawAssignments map[string][]string, resolvedLiter
 		}
 	}
 	for _, value := range rawAssignments["GOFLAGS"] {
-		expanded := expandLiteralVars(value, resolvedLiterals)
-		if strings.Contains(expanded, "-modfile") || strings.Contains(expanded, "-overlay") {
+		expanded := strings.TrimSpace(expandLiteralVars(value, resolvedLiterals))
+		if expanded == "$(shell go env GOFLAGS)" {
+			continue
+		}
+		if strings.Contains(expanded, "$") || strings.Contains(expanded, "-modfile") || strings.Contains(expanded, "-overlay") {
 			return true
 		}
 	}

@@ -143,6 +143,10 @@ replace go.kenn.io/forge => github.com/someone/forge v0.4.1-0.20261020014253-5fc
 			".custom-gcl.yml": {Data: singlePluginGCL},
 			"Makefile":        {Data: []byte("KIT_VERSION := $(shell sed -n 's/^ *version: \"\\(v[^\"]*\\)\"/\\1/p' .custom-gcl.yml)\n  lint: KIT_VERSION := deadbeef\nlint:\n\tgo run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
 		},
+		"Makefile double-colon target-specific variable override": {
+			".custom-gcl.yml": {Data: singlePluginGCL},
+			"Makefile":        {Data: []byte("KIT_VERSION := $(shell sed -n 's/^ *version: \"\\(v[^\"]*\\)\"/\\1/p' .custom-gcl.yml)\nlint:: KIT_VERSION := deadbeefcafe\nlint::\n\tgo run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
+		},
 		"Makefile tab-indented conditional override after rule and global assignment": {
 			".custom-gcl.yml": {Data: singlePluginGCL},
 			"Makefile":        {Data: []byte("all:\n\t@echo ok\nKIT_VERSION := $(shell sed -n 's/^ *version: \"\\(v[^\"]*\\)\"/\\1/p' .custom-gcl.yml)\nifdef CI\n\tKIT_VERSION=deadbeef\nendif\nlint:\n\tgo run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
@@ -163,6 +167,9 @@ replace go.kenn.io/forge => github.com/someone/forge v0.4.1-0.20261020014253-5fc
 		},
 		"Makefile duplicate module variable with subpath variable": {
 			"Makefile": {Data: []byte("KIT_MODULE := go.kenn.io/kit\nKIT_MODULE := go.kenn.io/kit\nCMD := cmd/kennlint\nTOOL = go run $(KIT_MODULE)/$(CMD)@deadbeefcafe\n")},
+		},
+		"Makefile unambiguous module variable with duplicate subpath variable": {
+			"Makefile": {Data: []byte("KIT_MODULE := go.kenn.io/kit\nCMD := cmd/a\nCMD := cmd/b\nTOOL = go run $(KIT_MODULE)/$(CMD)@deadbeefcafe\n")},
 		},
 		"Makefile module variable with single-char make expansion": {
 			"Makefile": {Data: []byte("R := kit\nKIT_MODULE := go.kenn.io/$R\nTOOL = go run $(KIT_MODULE)/cmd/kennlint@deadbeefcafe\n")},
@@ -210,7 +217,7 @@ replace go.kenn.io/forge => github.com/someone/forge v0.4.1-0.20261020014253-5fc
 			"Makefile":        {Data: []byte("KIT_VERSION := $(shell sed -n 's/^ *version: *\\(.*\\)/\\1/p' .custom-gcl.yml)\nKENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
 		},
 		"Makefile shell sed against quoted top-level version": {
-			".custom-gcl.yml": {Data: []byte("version: \"v2.15.0\"\nplugins:\n  - module: \"go.kenn.io/kit\"\n    version: \"v0.64.0\"\n")},
+			".custom-gcl.yml": {Data: []byte("plugins:\n  - module: \"go.kenn.io/kit\"\n    version: \"v0.64.0\"\nversion: \"v2.15.0\"\n")},
 			"Makefile":        {Data: []byte("KIT_VERSION := $(shell sed -n 's/^ *version: \"\\(v[^\"]*\\)\"/\\1/p' .custom-gcl.yml)\nKENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
 		},
 		"Makefile shell sed capturing trailing yaml comment": {
@@ -288,6 +295,10 @@ replace go.kenn.io/forge => github.com/someone/forge v0.4.1-0.20261020014253-5fc
 			"go.mod":   {Data: kitGoMod},
 			"Makefile": {Data: []byte("export GOFLAGS := -modfile=tools.mod\nKIT_VERSION := $(shell go list -m -f '{{.Version}}' go.kenn.io/kit)\nKENNLINT = GOFLAGS= go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
 		},
+		"Makefile exported GOFLAGS unresolved alias": {
+			"go.mod":   {Data: kitGoMod},
+			"Makefile": {Data: []byte("FLAGS := -trimpath -modfile=tools.mod\nexport GOFLAGS := $(FLAGS)\nKIT_VERSION := $(shell go list -m -f '{{.Version}}' go.kenn.io/kit)\nKENNLINT = GOFLAGS= go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
+		},
 		"Makefile exported GOWORK override": {
 			"go.mod":   {Data: kitGoMod},
 			"Makefile": {Data: []byte("export GOWORK := ci.work\nKIT_VERSION := $(shell go list -m -f '{{.Version}}' go.kenn.io/kit)\nKENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
@@ -363,7 +374,8 @@ go 1.27
 
 require go.kenn.io/kit v0.65.0
 `)},
-			"Makefile": {Data: []byte(`override GOFLAGS += -trimpath
+			"Makefile": {Data: []byte(`GOFLAGS := $(shell go env GOFLAGS)
+override GOFLAGS += -trimpath
 export GOFLAGS
 KIT_MODULE := go.kenn.io/kit
 KIT_VERSION := $(shell go list -m -f '{{.Version}}' $(KIT_MODULE))
