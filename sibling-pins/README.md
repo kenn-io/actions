@@ -19,7 +19,11 @@ The action reads these files anywhere in the candidate checkout, except under
   sibling module at a fork fails.
 - `package.json` and `bun.lock`: `github:kenn-io/...` and
   `git+https://github.com/kenn-io/...` dependencies.
-- `Makefile`: `go run` and `go install` of `go.kenn.io/...@VERSION`.
+- `Makefile`: `go run` and `go install` of `go.kenn.io/...@VERSION`, including
+  versions assigned to Makefile variables literally or read via
+  `$(shell go list -m -f '{{.Version}}' <module>)` from `go.mod` or
+  `$(shell sed -n 's/^ *version: "\(v[^"]*\)"/\1/p' .custom-gcl.yml)` from a
+  single-plugin `.custom-gcl.yml`.
 - `.custom-gcl.yml`: `go.kenn.io` golangci-lint plugin versions.
 - `.github/workflows/*.yml`, `action.yml`, and `action.yaml`:
   `uses: kenn-io/...@REF` steps and reusable workflows, including this action's
