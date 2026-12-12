@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: ${{ github.event_name != 'workflow_dispatch' && 1 || 0 }}
+          fetch-depth: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && 0 || 1 }}
       - uses: $/changes
         id: changes
         with:
@@ -43,8 +43,8 @@ jobs:
         id: malformed
         with:
           filters: 'broken: ['
-      - name: Get manual comparison revisions
-        if: github.event_name == 'workflow_dispatch'
+      - name: Get commit comparison revisions
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
         id: revisions
         run: |
           test "$(git rev-parse --is-shallow-repository)" = false
@@ -62,19 +62,19 @@ jobs:
           git branch "$short" "$head"
           echo "short=$short" >> "$GITHUB_OUTPUT"
       - uses: $/changes
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
         id: root_diff
         with:
           base: ${{ steps.revisions.outputs.root }}
           filters: "some-probe: ['**']"
       - uses: $/changes
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
         id: same
         with:
           base: ${{ steps.revisions.outputs.head }}
           filters: "some-probe: ['**']"
       - uses: $/changes
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
         id: reverse
         with:
           base: ${{ steps.revisions.outputs.head }}
@@ -83,25 +83,25 @@ jobs:
             action: ['changes/**']
             other: ['__ci_changes_unmatched_probe__/**']
       - uses: $/changes
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
         id: missing_base
         with:
           base: ffffffffffffffffffffffffffffffffffffffff
           filters: "some-probe: ['**']"
       - uses: $/changes
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
         id: zero_base
         with:
           base: '0000000000000000000000000000000000000000'
           filters: "some-probe: ['**']"
       - uses: $/changes
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
         id: short_base
         with:
           base: ${{ steps.revisions.outputs.short }}
           filters: "some-probe: ['**']"
       - uses: $/changes
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
         id: branch_ref
         with:
           base: ${{ steps.revisions.outputs.root }}
@@ -147,7 +147,7 @@ jobs:
             test "$GROUPS_JSON" = '[]'
             test "$ALL" = true
           fi
-          if [[ "$EVENT" == workflow_dispatch ]]; then
+          if [[ "$EVENT" == workflow_dispatch || "$EVENT" == push ]]; then
             test "$ROOT_DIFF_GROUPS" = '["some-probe"]'
             test "$ROOT_DIFF_ALL" = false
             test "$SAME_GROUPS" = '[]'
