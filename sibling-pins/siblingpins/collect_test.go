@@ -167,11 +167,20 @@ replace go.kenn.io/forge => github.com/someone/forge v0.4.1-0.20261020014253-5fc
 			".custom-gcl.yml": {Data: singlePluginGCL},
 			"Makefile":        {Data: []byte("KIT_VERSION := $(shell sed -n 's/^ *version: \"\\(v[^\"]*\\)\"/\\1/p' .custom-gcl.yml)\ninclude tools.mk\nlint:\n\tgo run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
 		},
+		"Makefile include overrides literal version and module": {
+			"Makefile": {Data: []byte("KIT_MODULE := go.kenn.io/kit\nKIT_VERSION := v0.64.0\ninclude tools.mk\nlint:\n\tgo run $(KIT_MODULE)/cmd/kennlint@$(KIT_VERSION)\n")},
+		},
 		"Makefile immediate assignment forward reference": {
 			"Makefile": {Data: []byte("KIT_VERSION := v0.64.0$(SUFFIX)\nSUFFIX := -0.20261204120028-0123456789ab\nlint:\n\tgo run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
 		},
+		"Makefile immediate assignment transitive forward reference": {
+			"Makefile": {Data: []byte("BASE = v0.64.0$(SUFFIX)\nKIT_VERSION := $(BASE)\nSUFFIX := -0.20261204120028-0123456789ab\nlint:\n\tgo run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
+		},
 		"Makefile duplicate composed host module variable": {
 			"Makefile": {Data: []byte("HOST := go.kenn.io\nKIT_MODULE := $(HOST)/kit\nKIT_MODULE := $(HOST)/kit\nTOOL = go run $(KIT_MODULE)/cmd/kennlint@deadbeefcafe\n")},
+		},
+		"Makefile duplicate bare host variable": {
+			"Makefile": {Data: []byte("HOST := go.kenn.io\nHOST := go.kenn.io\nTOOL = go run $(HOST)/kit/cmd/kennlint@deadbeefcafe\n")},
 		},
 		"Makefile cyclic literal variable": {
 			"Makefile": {Data: []byte("A := $(A)$(A)\nB0 := x\nB1 := x\nB2 := x\nB3 := x\nB4 := x\nB5 := x\nB6 := x\nB7 := x\nB8 := x\nB9 := x\nB10 := x\nB11 := x\nB12 := x\nB13 := x\nB14 := x\nB15 := x\nB16 := x\nB17 := x\nB18 := x\nB19 := x\nB20 := x\nB21 := x\nB22 := x\nB23 := x\nB24 := x\nB25 := x\nB26 := x\nB27 := x\nB28 := x\nB29 := x\nlint:\n\tgo run go.kenn.io/kit/cmd/kennlint@$(A)\n")},
@@ -316,6 +325,10 @@ replace go.kenn.io/forge => github.com/someone/forge v0.4.1-0.20261020014253-5fc
 		"Makefile continued exported GOFLAGS modfile override": {
 			"go.mod":   {Data: kitGoMod},
 			"Makefile": {Data: []byte("export GOFLAGS := -trimpath \\\n\t-modfile=tools.mod\nKIT_VERSION := $(shell go list -m -f '{{.Version}}' go.kenn.io/kit)\nKENNLINT = GOFLAGS= go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
+		},
+		"Makefile tab-indented continued exported GOFLAGS modfile override": {
+			"go.mod":   {Data: kitGoMod},
+			"Makefile": {Data: []byte("ifdef CI\n\texport GOFLAGS := -trimpath \\\n\t\t-modfile=tools.mod\nendif\nKIT_VERSION := $(shell go list -m -f '{{.Version}}' go.kenn.io/kit)\nKENNLINT = GOFLAGS= go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
 		},
 		"Makefile exported GOWORK override": {
 			"go.mod":   {Data: kitGoMod},

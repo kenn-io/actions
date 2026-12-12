@@ -338,7 +338,7 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 		}
 		// Join backslash-continued non-recipe logical lines (GNU Make collapses
 		// `\<newline>[ \t]*` to a single space outside recipes).
-		if !strings.HasPrefix(line, "\t") {
+		if !inRecipe || !strings.HasPrefix(line, "\t") {
 			for endsWithContinuation(line) && i+1 < len(lines) {
 				i++
 				next := strings.TrimLeft(strings.TrimSuffix(lines[i], "\r"), " \t")
@@ -404,17 +404,21 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 	resolvedLiterals := resolveLiteralVars(literalVars)
 	goModOverride := hasGoModSelectionOverride(rawAssignments, resolvedLiterals)
 
+	isSiblingPrefix := func(v string) bool {
+		return v == "go.kenn.io" || strings.HasPrefix(v, "go.kenn.io/")
+	}
+
 	moduleVars := map[string]string{}
 	siblingModuleVars := map[string]bool{}
 	for k, v := range resolvedLiterals {
-		if strings.HasPrefix(v, "go.kenn.io/") && !strings.Contains(v, "$") {
+		if isSiblingPrefix(v) && !strings.Contains(v, "$") {
 			moduleVars[k] = v
 			siblingModuleVars[k] = true
 		}
 	}
 	for k, values := range rawAssignments {
 		for _, v := range values {
-			if strings.HasPrefix(v, "go.kenn.io/") || strings.HasPrefix(expandLiteralVars(v, resolvedLiterals), "go.kenn.io/") {
+			if isSiblingPrefix(v) || isSiblingPrefix(expandLiteralVars(v, resolvedLiterals)) {
 				siblingModuleVars[k] = true
 				break
 			}
@@ -437,6 +441,14 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 		if !changed {
 			break
 		}
+	}
+
+	// An unscanned include can override any Make variable, so reject all
+	// variable-derived module paths and versions while still checking literal pins.
+	if hasInclude {
+		moduleVars = nil
+		resolvedLiterals = nil
+		shellVars = nil
 	}
 
 	expanded := data
@@ -478,10 +490,6 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 		var version string
 		if refMatch := makeExactRef.FindStringSubmatch(rawVersion); refMatch != nil {
 			if sa, ok := shellVars[refMatch[1]]; ok {
-				if hasInclude {
-					pins.add(Pin{}, fmt.Errorf("%s: unsupported revision %q from $(shell %s) in Makefile with include", source, rawVersion, sa.cmd))
-					continue
-				}
 				cmdVars := resolvedLiterals
 				if sa.immediate {
 					cmdVars = priorResolvedLiterals(literalVars, resolvedLiterals, sa.order)
@@ -519,27 +527,37 @@ func priorResolvedLiterals(literalVars map[string]literalAssign, resolved map[st
 }
 
 // resolveLiteralVars expands acyclic single-token literal Make variables with
-// cycle detection, immediate-assignment ordering checks, and an expansion size
+// cycle detection, immediate-assignment ordering checks (including transitive
+// references through earlier recursive `=` variables), and an expansion size
 // cap so cyclic or doubling assignments cannot exhaust memory.
 func resolveLiteralVars(literalVars map[string]literalAssign) map[string]string {
 	const maxExpandedLen = 4096
-	resolved := make(map[string]string, len(literalVars))
-	state := make(map[string]uint8, len(literalVars)) // 1=visiting, 2=done, 3=invalid
-	var resolve func(string) (string, bool)
-	resolve = func(key string) (string, bool) {
-		switch state[key] {
+	type resolveKey struct {
+		key   string
+		limit int // 0 = unbounded; >0 = referenced vars must have order < limit
+	}
+	memo := make(map[resolveKey]string, len(literalVars))
+	state := make(map[resolveKey]uint8, len(literalVars)) // 1=visiting, 2=done, 3=invalid
+	var resolve func(string, int) (string, bool)
+	resolve = func(key string, limit int) (string, bool) {
+		rk := resolveKey{key: key, limit: limit}
+		switch state[rk] {
 		case 1, 3:
-			state[key] = 3
+			state[rk] = 3
 			return "", false
 		case 2:
-			return resolved[key], true
+			return memo[rk], true
 		}
 		entry, ok := literalVars[key]
 		if !ok {
 			return "", false
 		}
+		nextLimit := limit
+		if entry.immediate && (nextLimit == 0 || entry.order < nextLimit) {
+			nextLimit = entry.order
+		}
 		raw := entry.value
-		state[key] = 1
+		state[rk] = 1
 		var b strings.Builder
 		for i := 0; i < len(raw); {
 			if raw[i] != '$' {
@@ -551,13 +569,13 @@ func resolveLiteralVars(literalVars map[string]literalAssign) map[string]string 
 			} else if loc := makeReference.FindStringSubmatchIndex(raw[i:]); loc != nil && loc[0] == 0 {
 				ref := raw[i+loc[2] : i+loc[3]]
 				if refEntry, exists := literalVars[ref]; exists {
-					if entry.immediate && refEntry.order > entry.order {
-						state[key] = 3
+					if nextLimit > 0 && refEntry.order >= nextLimit {
+						state[rk] = 3
 						return "", false
 					}
-					val, ok := resolve(ref)
+					val, ok := resolve(ref, nextLimit)
 					if !ok {
-						state[key] = 3
+						state[rk] = 3
 						return "", false
 					}
 					b.WriteString(val)
@@ -570,17 +588,20 @@ func resolveLiteralVars(literalVars map[string]literalAssign) map[string]string 
 				i++
 			}
 			if b.Len() > maxExpandedLen {
-				state[key] = 3
+				state[rk] = 3
 				return "", false
 			}
 		}
 		val := b.String()
-		resolved[key] = val
-		state[key] = 2
+		memo[rk] = val
+		state[rk] = 2
 		return val, true
 	}
+	resolved := make(map[string]string, len(literalVars))
 	for key := range literalVars {
-		resolve(key)
+		if val, ok := resolve(key, 0); ok {
+			resolved[key] = val
+		}
 	}
 	return resolved
 }
