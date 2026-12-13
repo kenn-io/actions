@@ -65,12 +65,14 @@ var (
 	// A step or job that uses a kenn-io action or reusable workflow. Only a
 	// uses: key at the start of a line counts, not the same text in a script.
 	actionUse = regexp.MustCompile(`(?m)^[ \t]*(?:-[ \t]+)?uses:[ \t]*["']?` + Owner + `/([A-Za-z0-9._-]+)(?:/[A-Za-z0-9._/-]*)?@([^\s"'#]+)`)
-	// A simple Makefile assignment such as HUMA_CHECK_VERSION := v1.2.3.
-	makeAssignment = regexp.MustCompile(`(?m)^[ \t]*(?:override[ \t]+|export[ \t]+)?([A-Za-z0-9_]+)[ \t]*(?::{1,3}|\?|\+)?=[ \t]*(\S+)[ \t]*$`)
-	// A Makefile variable reading a module's version from go.mod via go list -m.
-	makeGoListAssign = regexp.MustCompile(`(?m)^[ \t]*(?:override[ \t]+|export[ \t]+)?([A-Za-z0-9_]+)[ \t]*(?::{1,3}|\?|\+)?=[ \t]*\$\(shell[ \t]+go[ \t]+list[ \t]+-m[ \t]+-f(?:=|[ \t]+)['"]?\{\{\.Version\}\}['"]?[ \t]+(\S+)[ \t]*\)[ \t]*$`)
-	// A Makefile variable reading a plugin's quoted version from .custom-gcl.yml via sed.
-	makeCustomGCLSedAssign = regexp.MustCompile(`(?m)^[ \t]*(?:override[ \t]+|export[ \t]+)?([A-Za-z0-9_]+)[ \t]*(?::{1,3}|\?|\+)?=[ \t]*\$\(shell[ \t]+sed[ \t]+-n[ \t]+'s/\^ \*version: "\\\(v\[\^"\]\*\\\)"/\\1/p'[ \t]+(\S+)[ \t]*\)[ \t]*$`)
+	// A Makefile variable assignment header: [override|export] NAME <op>= <value>.
+	makeAssignHeader = regexp.MustCompile(`^[ \t]*(?:override[ \t]+|export[ \t]+)*([A-Za-z0-9_]+)[ \t]*((?::{1,3}|\?|\+|!)?=)[ \t]*(.*)$`)
+	// A single-token literal Makefile assignment value such as v1.2.3.
+	makeLiteralValue = regexp.MustCompile(`^\S+$`)
+	// A Makefile variable value reading a module's version from go.mod via go list -m.
+	makeGoListValue = regexp.MustCompile(`^\$\(shell[ \t]+go[ \t]+list[ \t]+-m[ \t]+-f(?:=|[ \t]+)['"]?\{\{\.Version\}\}['"]?[ \t]+(\S+)[ \t]*\)$`)
+	// A Makefile variable value reading a plugin's quoted version from .custom-gcl.yml via sed.
+	makeCustomGCLSedValue  = regexp.MustCompile(`^\$\(shell[ \t]+sed[ \t]+-n[ \t]+'s/\^ \*version: "\\\(v\[\^"\]\*\\\)"/\\1/p'[ \t]+(\S+)[ \t]*\)$`)
 	customGCLQuotedVersion = regexp.MustCompile(`(?m)^ *version: "(v[^"]*)"([^\r\n]*)`)
 	makeReference          = regexp.MustCompile(`\$[({]([A-Za-z0-9_]+)[)}]`)
 	makeExactRef           = regexp.MustCompile(`^\$[({]([A-Za-z0-9_]+)[)}]$`)
@@ -250,36 +252,56 @@ func goRef(version string) (string, error) {
 	return strings.TrimSuffix(version, "+incompatible"), nil
 }
 
+type makeVarKind uint8
+
+const (
+	makeVarUnsupported makeVarKind = iota
+	makeVarLiteral
+	makeVarGoList
+	makeVarCustomGCL
+)
+
+type makeVar struct {
+	kind  makeVarKind
+	value string
+}
+
 // goRunPins finds go run and go install pins. The version is resolved against
 // the repository root, which is where every kenn-io module lives. A version
 // may name a variable that the same Makefile assigns literally or reads from
 // go.mod (`go list -m -f '{{.Version}}'`) or `.custom-gcl.yml` (`sed`).
 // This is a static scanner for ordinary Makefiles, not a GNU Make evaluator.
 func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
-	variables := map[string]string{}
-	goListVars := map[string]string{}
-	customGCLVars := map[string]string{}
+	vars := map[string]makeVar{}
 	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSuffix(line, "\r")
-		switch {
-		case makeGoListAssign.MatchString(line):
-			match := makeGoListAssign.FindStringSubmatch(line)
-			key := match[1]
-			goListVars[key] = match[2]
-			delete(variables, key)
-			delete(customGCLVars, key)
-		case makeCustomGCLSedAssign.MatchString(line):
-			match := makeCustomGCLSedAssign.FindStringSubmatch(line)
-			key := match[1]
-			customGCLVars[key] = match[2]
-			delete(variables, key)
-			delete(goListVars, key)
-		case makeAssignment.MatchString(line):
-			match := makeAssignment.FindStringSubmatch(line)
-			key := match[1]
-			variables[key] = match[2]
-			delete(goListVars, key)
-			delete(customGCLVars, key)
+		header := makeAssignHeader.FindStringSubmatch(line)
+		if header == nil {
+			continue
+		}
+		key, op, rawValue := header[1], header[2], strings.TrimRight(header[3], " \t")
+		switch op {
+		case "?=":
+			if _, exists := vars[key]; exists {
+				continue
+			}
+		case "+=":
+			if _, exists := vars[key]; exists {
+				vars[key] = makeVar{kind: makeVarUnsupported}
+				continue
+			}
+		case "!=":
+			vars[key] = makeVar{kind: makeVarUnsupported}
+			continue
+		}
+		if match := makeGoListValue.FindStringSubmatch(rawValue); match != nil {
+			vars[key] = makeVar{kind: makeVarGoList, value: match[1]}
+		} else if match := makeCustomGCLSedValue.FindStringSubmatch(rawValue); match != nil {
+			vars[key] = makeVar{kind: makeVarCustomGCL, value: match[1]}
+		} else if makeLiteralValue.MatchString(rawValue) {
+			vars[key] = makeVar{kind: makeVarLiteral, value: rawValue}
+		} else {
+			vars[key] = makeVar{kind: makeVarUnsupported}
 		}
 	}
 
@@ -287,8 +309,8 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 	// so `go run $(KIT_MODULE)/cmd/tool@$(KIT_VERSION)` is checked too.
 	expanded := makeReference.ReplaceAllFunc(data, func(reference []byte) []byte {
 		key := makeReference.FindSubmatch(reference)[1]
-		if value, ok := variables[string(key)]; ok && strings.HasPrefix(value, "go.kenn.io/") && !strings.Contains(value, "$") {
-			return []byte(value)
+		if v, ok := vars[string(key)]; ok && v.kind == makeVarLiteral && strings.HasPrefix(v.value, "go.kenn.io/") && !strings.Contains(v.value, "$") {
+			return []byte(v.value)
 		}
 		return reference
 	})
@@ -299,17 +321,19 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 		repo := string(match[1])
 		rawVersion := string(match[2])
 		source := fmt.Sprintf("%s: %s", name, match[0])
-		version := expandMakeRefs(rawVersion, variables)
+		version := expandMakeRefs(rawVersion, vars)
 		if refMatch := makeExactRef.FindStringSubmatch(rawVersion); refMatch != nil {
-			varName := refMatch[1]
-			if modPath, ok := goListVars[varName]; ok {
-				if resolved, ok := resolveGoListVersion(makefileDir, repo, expandMakeRefs(modPath, variables), index); ok {
+			v := vars[refMatch[1]]
+			switch v.kind {
+			case makeVarGoList:
+				if resolved, ok := resolveGoListVersion(makefileDir, repo, expandMakeRefs(v.value, vars), index); ok {
 					version = resolved
 				}
-			} else if relPath, ok := customGCLVars[varName]; ok {
-				if resolved, ok := resolveCustomGCLVersion(makefileDir, repo, relPath, index); ok {
+			case makeVarCustomGCL:
+				if resolved, ok := resolveCustomGCLVersion(makefileDir, repo, v.value, index); ok {
 					version = resolved
 				}
+			case makeVarUnsupported, makeVarLiteral:
 			}
 		}
 		ref, err := goRef(version)
@@ -322,10 +346,10 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 	return pins.pins, errors.Join(pins.problems...)
 }
 
-func expandMakeRefs(s string, variables map[string]string) string {
+func expandMakeRefs(s string, vars map[string]makeVar) string {
 	return makeReference.ReplaceAllStringFunc(s, func(reference string) string {
-		if value, ok := variables[makeReference.FindStringSubmatch(reference)[1]]; ok {
-			return value
+		if v, ok := vars[makeReference.FindStringSubmatch(reference)[1]]; ok && v.kind == makeVarLiteral {
+			return v.value
 		}
 		return reference
 	})

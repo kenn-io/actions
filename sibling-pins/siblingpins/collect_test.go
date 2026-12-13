@@ -160,6 +160,47 @@ replace go.kenn.io/forge => github.com/someone/forge v0.4.1-0.20261020014253-5fc
 			"go.mod":   {Data: kitGoMod},
 			"Makefile": {Data: []byte("KIT_VERSION := $(shell go list -m -f deadbeef go.kenn.io/kit)\nKENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
 		},
+		"Makefile go list reassigned to unrecognized shell command": {
+			"go.mod": {Data: kitGoMod},
+			"Makefile": {Data: []byte(`KIT_VERSION := $(shell go list -m -f '{{.Version}}' go.kenn.io/kit)
+KIT_VERSION := $(shell echo 0123456789ab)
+KENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)
+`)},
+		},
+		"Makefile sed reassigned to unrecognized shell command": {
+			".custom-gcl.yml": {Data: singlePluginGCL},
+			"Makefile": {Data: []byte(`KIT_VERSION := $(shell sed -n 's/^ *version: "\(v[^"]*\)"/\1/p' .custom-gcl.yml)
+KIT_VERSION = $(shell echo 0123456789ab)
+KENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)
+`)},
+		},
+		"Makefile shell assignment reassigned with shell operator": {
+			"go.mod": {Data: kitGoMod},
+			"Makefile": {Data: []byte(`KIT_VERSION := $(shell go list -m -f '{{.Version}}' go.kenn.io/kit)
+KIT_VERSION != echo 0123456789ab
+KENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)
+`)},
+		},
+		"Makefile shell assignment appended with plus-equals": {
+			"go.mod": {Data: kitGoMod},
+			"Makefile": {Data: []byte(`KIT_VERSION := $(shell go list -m -f '{{.Version}}' go.kenn.io/kit)
+KIT_VERSION += -dirty
+KENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)
+`)},
+		},
+		"Makefile literal reassigned to unrecognized shell command": {
+			"Makefile": {Data: []byte(`KIT_VERSION := v0.64.0
+KIT_VERSION := $(shell echo 0123456789ab)
+KENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)
+`)},
+		},
+		"Makefile unsupported assignment preserved over conditional shell default": {
+			"go.mod": {Data: kitGoMod},
+			"Makefile": {Data: []byte(`KIT_VERSION := $(shell echo 0123456789ab)
+KIT_VERSION ?= $(shell go list -m -f '{{.Version}}' go.kenn.io/kit)
+KENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)
+`)},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Collect(files)
@@ -238,6 +279,37 @@ KENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)
 		require.ElementsMatch(t, [][3]string{
 			{".custom-gcl.yml", "kit", "v0.64.0"},
 			{"Makefile", "kit", "0123456789ab"},
+		}, got)
+	})
+
+	t.Run("conditional default preserves earlier literal and shell pins", func(t *testing.T) {
+		files := fstest.MapFS{
+			"go.mod":          {Data: []byte("module go.kenn.io/example\n\nrequire go.kenn.io/kit v0.65.0\n")},
+			".custom-gcl.yml": {Data: []byte("version: v2.15.0\nplugins:\n  - module: \"go.kenn.io/kit\"\n    version: \"v0.64.0\"\n")},
+			"Makefile": {Data: []byte(`KIT_GO_LIST := 0123456789ab
+KIT_GO_LIST ?= $(shell go list -m -f '{{.Version}}' go.kenn.io/kit)
+KIT_SED := fedcba987654
+KIT_SED ?= $(shell sed -n 's/^ *version: "\(v[^"]*\)"/\1/p' .custom-gcl.yml)
+KIT_SHELL_FIRST := $(shell go list -m -f '{{.Version}}' go.kenn.io/kit)
+KIT_SHELL_FIRST ?= deadbeef1234
+lint:
+	go run go.kenn.io/kit/cmd/kennlint@$(KIT_GO_LIST)
+	go run go.kenn.io/kit/cmd/kennlint@$(KIT_SED)
+	go run go.kenn.io/kit/cmd/kennlint@$(KIT_SHELL_FIRST)
+`)},
+		}
+		pins, err := Collect(files)
+		require.NoError(t, err)
+		var got [][3]string
+		for _, pin := range pins {
+			got = append(got, [3]string{pin.File, pin.Repo, pin.Ref})
+		}
+		require.ElementsMatch(t, [][3]string{
+			{"go.mod", "kit", "v0.65.0"},
+			{".custom-gcl.yml", "kit", "v0.64.0"},
+			{"Makefile", "kit", "0123456789ab"},
+			{"Makefile", "kit", "fedcba987654"},
+			{"Makefile", "kit", "v0.65.0"},
 		}, got)
 	})
 
