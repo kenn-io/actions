@@ -5,10 +5,10 @@ inputs:
     description: YAML path groups in paths-filter syntax. Reserve the changes name.
     required: true
   base:
-    description: Full lowercase commit SHA to compare against on manual runs.
+    description: Full lowercase commit SHA to compare against on manual and push runs.
     required: false
   ref:
-    description: Full lowercase commit SHA to compare on manual runs. Defaults to the dispatched commit.
+    description: Full lowercase commit SHA to compare on manual and push runs. Defaults to the triggered commit.
     required: false
 outputs:
   groups:
@@ -20,8 +20,8 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Validate manual comparison
-      if: github.event_name == 'workflow_dispatch'
+    - name: Validate commit comparison
+      if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !github.event.forced)
       id: comparison
       shell: bash
       env:
@@ -33,10 +33,10 @@ runs:
           echo "ref=$REF" >> "$GITHUB_OUTPUT"
         fi
     - uses: step-security/paths-filter@v4.0.3
-      if: (github.event_name == 'pull_request' && github.event.pull_request.changed_files < 3000) || (github.event_name == 'workflow_dispatch' && steps.comparison.outputs.valid == 'true')
+      if: (github.event_name == 'pull_request' && github.event.pull_request.changed_files < 3000) || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && steps.comparison.outputs.valid == 'true')
       id: filter
       continue-on-error: true
       with:
         filters: ${{ inputs.filters }}
-        base: ${{ github.event_name == 'workflow_dispatch' && inputs.base || '' }}
-        ref: ${{ github.event_name == 'workflow_dispatch' && steps.comparison.outputs.ref || '' }}
+        base: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && inputs.base || '' }}
+        ref: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && steps.comparison.outputs.ref || '' }}

@@ -8,9 +8,10 @@ An unknown path matches every lane whose skip set leaves it out.
 Without `:` or a newline, paths-filter reads a bare string as a filter-file path.
 Reserve `changes`, which paths-filter uses for its output. A name collision returns
 `groups=[]` and `all=true`. `groups` is a JSON array of
-matching names. Filtering runs for pull requests under 3,000 changed files and
-manual runs with valid comparison commits. Other events and manual runs without
-a valid `base` set `all=true`.
+matching names. Filtering runs for pull requests under 3,000 changed files,
+manual runs with valid comparison commits, and non-forced push runs with valid
+comparison commits. Other events, forced pushes, and manual or push runs
+without a valid `base` set `all=true`.
 
 Reference it at `@main`; the lockfile pins the commit. Grant `pull-requests: read`,
 and `contents: read` when the job also checks out code.
@@ -45,12 +46,13 @@ For one path, use `!docs/**`; a one-entry brace such as `!{docs/**}` does not ex
 Detector failure, including missing `pull-requests: read` permission or invalid
 filters, sets `all=true` and runs every lane.
 
-## Manual runs
+## Manual and push runs
 
 Check out the repository with full history and grant `contents: read`. Set
 `base` to a full 40-character lowercase commit SHA. The optional `ref` also
-accepts a full lowercase commit SHA and defaults to the dispatched commit.
+accepts a full lowercase commit SHA and defaults to the triggered commit.
 The action compares the two commits directly, including changes on either side.
+Forced pushes always skip filtering and set `all=true`.
 To compare changes since a branch diverged, use its merge-base commit as `base`.
 For a baseline run, pass that same `base` and set `ref` to the candidate commit
 SHA so both runs compare the same changes. Ensure both commits are included in
