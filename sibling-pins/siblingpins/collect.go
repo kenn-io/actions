@@ -71,7 +71,7 @@ var (
 	makeGoListAssign = regexp.MustCompile(`(?m)^[ \t]*(?:override[ \t]+|export[ \t]+)?([A-Za-z0-9_]+)[ \t]*(?::{1,3}|\?|\+)?=[ \t]*\$\(shell[ \t]+go[ \t]+list[ \t]+-m[ \t]+-f(?:=|[ \t]+)['"]?\{\{\.Version\}\}['"]?[ \t]+(\S+)[ \t]*\)[ \t]*$`)
 	// A Makefile variable reading a plugin's quoted version from .custom-gcl.yml via sed.
 	makeCustomGCLSedAssign = regexp.MustCompile(`(?m)^[ \t]*(?:override[ \t]+|export[ \t]+)?([A-Za-z0-9_]+)[ \t]*(?::{1,3}|\?|\+)?=[ \t]*\$\(shell[ \t]+sed[ \t]+-n[ \t]+'s/\^ \*version: "\\\(v\[\^"\]\*\\\)"/\\1/p'[ \t]+(\S+)[ \t]*\)[ \t]*$`)
-	customGCLQuotedVersion = regexp.MustCompile(`(?m)^ *version: "(v[^"]*)"\r?$`)
+	customGCLQuotedVersion = regexp.MustCompile(`(?m)^ *version: "(v[^"]*)"([^\r\n]*)`)
 	makeReference          = regexp.MustCompile(`\$[({]([A-Za-z0-9_]+)[)}]`)
 	makeExactRef           = regexp.MustCompile(`^\$[({]([A-Za-z0-9_]+)[)}]$`)
 	safeRef                = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
@@ -257,16 +257,30 @@ func goRef(version string) (string, error) {
 // This is a static scanner for ordinary Makefiles, not a GNU Make evaluator.
 func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 	variables := map[string]string{}
-	for _, match := range makeAssignment.FindAllSubmatch(data, -1) {
-		variables[string(match[1])] = string(match[2])
-	}
 	goListVars := map[string]string{}
-	for _, match := range makeGoListAssign.FindAllSubmatch(data, -1) {
-		goListVars[string(match[1])] = expandMakeRefs(string(match[2]), variables)
-	}
 	customGCLVars := map[string]string{}
-	for _, match := range makeCustomGCLSedAssign.FindAllSubmatch(data, -1) {
-		customGCLVars[string(match[1])] = string(match[2])
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		switch {
+		case makeGoListAssign.MatchString(line):
+			match := makeGoListAssign.FindStringSubmatch(line)
+			key := match[1]
+			goListVars[key] = match[2]
+			delete(variables, key)
+			delete(customGCLVars, key)
+		case makeCustomGCLSedAssign.MatchString(line):
+			match := makeCustomGCLSedAssign.FindStringSubmatch(line)
+			key := match[1]
+			customGCLVars[key] = match[2]
+			delete(variables, key)
+			delete(goListVars, key)
+		case makeAssignment.MatchString(line):
+			match := makeAssignment.FindStringSubmatch(line)
+			key := match[1]
+			variables[key] = match[2]
+			delete(goListVars, key)
+			delete(customGCLVars, key)
+		}
 	}
 
 	// Expand single-token module-path variables (such as KIT_MODULE := go.kenn.io/kit)
@@ -289,7 +303,7 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 		if refMatch := makeExactRef.FindStringSubmatch(rawVersion); refMatch != nil {
 			varName := refMatch[1]
 			if modPath, ok := goListVars[varName]; ok {
-				if resolved, ok := resolveGoListVersion(makefileDir, repo, modPath, index); ok {
+				if resolved, ok := resolveGoListVersion(makefileDir, repo, expandMakeRefs(modPath, variables), index); ok {
 					version = resolved
 				}
 			} else if relPath, ok := customGCLVars[varName]; ok {
@@ -374,10 +388,11 @@ func golangciPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 			}
 		}
 	}
-	// Index only when the exact sed pattern matches a single line equal to the plugin version.
+	// Index only when the exact sed pattern matches a single line and emits
+	// only the plugin version (no trailing comment or whitespace).
 	if versionedPlugins == 1 && single.repo != "" {
 		matches := customGCLQuotedVersion.FindAllStringSubmatch(string(data), -1)
-		if len(matches) == 1 && matches[0][1] == single.version {
+		if len(matches) == 1 && matches[0][1] == single.version && matches[0][2] == "" {
 			index.customGCL[name] = single
 		}
 	}

@@ -129,6 +129,14 @@ replace go.kenn.io/forge => github.com/someone/forge v0.4.1-0.20261020014253-5fc
 			".custom-gcl.yml": {Data: []byte("plugins:\n  - module: \"go.kenn.io/kit\"\n    version: \"v0.64.0\"\nversion: \"v2.15.0\"\n")},
 			"Makefile":        {Data: []byte("KIT_VERSION := $(shell sed -n 's/^ *version: \"\\(v[^\"]*\\)\"/\\1/p' .custom-gcl.yml)\nKENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
 		},
+		"Makefile sed against commented quoted top-level version": {
+			".custom-gcl.yml": {Data: []byte("version: \"v2.15.0\" # lint version\nplugins:\n  - module: \"go.kenn.io/kit\"\n    version: \"v0.64.0\"\n")},
+			"Makefile":        {Data: []byte("KIT_VERSION := $(shell sed -n 's/^ *version: \"\\(v[^\"]*\\)\"/\\1/p' .custom-gcl.yml)\nKENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
+		},
+		"Makefile sed against commented plugin version": {
+			".custom-gcl.yml": {Data: []byte("version: v2.15.0\nplugins:\n  - module: \"go.kenn.io/kit\"\n    version: \"v0.64.0\" # pin\n")},
+			"Makefile":        {Data: []byte("KIT_VERSION := $(shell sed -n 's/^ *version: \"\\(v[^\"]*\\)\"/\\1/p' .custom-gcl.yml)\nKENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
+		},
 		"Makefile sed reading missing custom-gcl": {
 			"Makefile": {Data: []byte("KIT_VERSION := $(shell sed -n 's/^ *version: \"\\(v[^\"]*\\)\"/\\1/p' .custom-gcl.yml)\nKENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)\n")},
 		},
@@ -210,6 +218,26 @@ KENNLINT = go run go.kenn.io/kit/v2/cmd/kennlint@$(KIT_VERSION)
 			{"Makefile", "kit", "v0.65.0"},
 			{"v2/go.mod", "kit", "v2.1.0"},
 			{"v2/Makefile", "kit", "v2.1.0"},
+		}, got)
+	})
+
+	t.Run("later literal assignment overrides earlier shell assignment", func(t *testing.T) {
+		files := fstest.MapFS{
+			".custom-gcl.yml": {Data: []byte("version: v2.15.0\nplugins:\n  - module: \"go.kenn.io/kit\"\n    version: \"v0.64.0\"\n")},
+			"Makefile": {Data: []byte(`KIT_VERSION := $(shell sed -n 's/^ *version: "\(v[^"]*\)"/\1/p' .custom-gcl.yml)
+KIT_VERSION := 0123456789ab
+KENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)
+`)},
+		}
+		pins, err := Collect(files)
+		require.NoError(t, err)
+		var got [][3]string
+		for _, pin := range pins {
+			got = append(got, [3]string{pin.File, pin.Repo, pin.Ref})
+		}
+		require.ElementsMatch(t, [][3]string{
+			{".custom-gcl.yml", "kit", "v0.64.0"},
+			{"Makefile", "kit", "0123456789ab"},
 		}, got)
 	})
 
