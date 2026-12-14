@@ -65,8 +65,9 @@ var (
 	// A step or job that uses a kenn-io action or reusable workflow. Only a
 	// uses: key at the start of a line counts, not the same text in a script.
 	actionUse = regexp.MustCompile(`(?m)^[ \t]*(?:-[ \t]+)?uses:[ \t]*["']?` + Owner + `/([A-Za-z0-9._-]+)(?:/[A-Za-z0-9._/-]*)?@([^\s"'#]+)`)
-	// A Makefile variable assignment header: [override|export] NAME <op>= <value>.
-	makeAssignHeader = regexp.MustCompile(`^[ \t]*(?:override[ \t]+|export[ \t]+)*([A-Za-z0-9_]+)[ \t]*((?::{1,3}|\?|\+|!)?=)[ \t]*(.*)$`)
+	// A top-level Makefile variable assignment header: [override|export] NAME <op>= <value>.
+	// Leading tabs start recipe commands rather than variable assignments.
+	makeAssignHeader = regexp.MustCompile(`^ *((?:override[ \t]+|export[ \t]+)*)([A-Za-z0-9_]+)[ \t]*((?::{1,3}|\?|\+|!)?=)[ \t]*(.*)$`)
 	// A single-token literal Makefile assignment value such as v1.2.3.
 	makeLiteralValue = regexp.MustCompile(`^\S+$`)
 	// A Makefile variable value reading a module's version from go.mod via go list -m.
@@ -262,8 +263,9 @@ const (
 )
 
 type makeVar struct {
-	kind  makeVarKind
-	value string
+	kind       makeVarKind
+	value      string
+	overridden bool
 }
 
 // goRunPins finds go run and go install pins. The version is resolved against
@@ -279,29 +281,35 @@ func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 		if header == nil {
 			continue
 		}
-		key, op, rawValue := header[1], header[2], strings.TrimRight(header[3], " \t")
+		isOverride := strings.Contains(header[1], "override")
+		key, op, rawValue := header[2], header[3], strings.TrimRight(header[4], " \t")
+		existing, exists := vars[key]
+		if exists && existing.overridden && !isOverride {
+			continue
+		}
+		overridden := existing.overridden || isOverride
 		switch op {
 		case "?=":
-			if _, exists := vars[key]; exists {
+			if exists {
 				continue
 			}
 		case "+=":
-			if _, exists := vars[key]; exists {
-				vars[key] = makeVar{kind: makeVarUnsupported}
+			if exists {
+				vars[key] = makeVar{kind: makeVarUnsupported, overridden: overridden}
 				continue
 			}
 		case "!=":
-			vars[key] = makeVar{kind: makeVarUnsupported}
+			vars[key] = makeVar{kind: makeVarUnsupported, overridden: overridden}
 			continue
 		}
 		if match := makeGoListValue.FindStringSubmatch(rawValue); match != nil {
-			vars[key] = makeVar{kind: makeVarGoList, value: match[1]}
+			vars[key] = makeVar{kind: makeVarGoList, value: match[1], overridden: overridden}
 		} else if match := makeCustomGCLSedValue.FindStringSubmatch(rawValue); match != nil {
-			vars[key] = makeVar{kind: makeVarCustomGCL, value: match[1]}
+			vars[key] = makeVar{kind: makeVarCustomGCL, value: match[1], overridden: overridden}
 		} else if makeLiteralValue.MatchString(rawValue) {
-			vars[key] = makeVar{kind: makeVarLiteral, value: rawValue}
+			vars[key] = makeVar{kind: makeVarLiteral, value: rawValue, overridden: overridden}
 		} else {
-			vars[key] = makeVar{kind: makeVarUnsupported}
+			vars[key] = makeVar{kind: makeVarUnsupported, overridden: overridden}
 		}
 	}
 

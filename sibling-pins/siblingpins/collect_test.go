@@ -313,6 +313,33 @@ lint:
 		}, got)
 	})
 
+	t.Run("recipe env command does not invalidate global variable and override wins", func(t *testing.T) {
+		files := fstest.MapFS{
+			"go.mod":          {Data: []byte("module go.kenn.io/example\n\nrequire go.kenn.io/kit v0.65.0\n")},
+			".custom-gcl.yml": {Data: []byte("version: v2.15.0\nplugins:\n  - module: \"go.kenn.io/kit\"\n    version: \"v0.64.0\"\n")},
+			"Makefile": {Data: []byte(`KIT_VERSION := $(shell sed -n 's/^ *version: "\(v[^"]*\)"/\1/p' .custom-gcl.yml)
+override KIT_PINNED := 0123456789ab
+KIT_PINNED := $(shell go list -m -f '{{.Version}}' go.kenn.io/kit)
+check:
+	KIT_VERSION=dev ./scripts/check
+	go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)
+	go run go.kenn.io/kit/cmd/kennlint@$(KIT_PINNED)
+`)},
+		}
+		pins, err := Collect(files)
+		require.NoError(t, err)
+		var got [][3]string
+		for _, pin := range pins {
+			got = append(got, [3]string{pin.File, pin.Repo, pin.Ref})
+		}
+		require.ElementsMatch(t, [][3]string{
+			{"go.mod", "kit", "v0.65.0"},
+			{".custom-gcl.yml", "kit", "v0.64.0"},
+			{"Makefile", "kit", "v0.64.0"},
+			{"Makefile", "kit", "0123456789ab"},
+		}, got)
+	})
+
 	t.Run("expands module variable with literal version", func(t *testing.T) {
 		files := fstest.MapFS{
 			"Makefile": {Data: []byte(`KIT_MODULE := go.kenn.io/kit
