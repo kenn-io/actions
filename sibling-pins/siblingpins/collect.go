@@ -65,11 +65,20 @@ var (
 	// A step or job that uses a kenn-io action or reusable workflow. Only a
 	// uses: key at the start of a line counts, not the same text in a script.
 	actionUse = regexp.MustCompile(`(?m)^[ \t]*(?:-[ \t]+)?uses:[ \t]*["']?` + Owner + `/([A-Za-z0-9._-]+)(?:/[A-Za-z0-9._/-]*)?@([^\s"'#]+)`)
-	// A simple Makefile assignment such as HUMA_CHECK_VERSION := v1.2.3.
-	makeAssignment = regexp.MustCompile(`(?m)^[ \t]*(?:override[ \t]+|export[ \t]+)?([A-Za-z0-9_]+)[ \t]*(?::{1,3}|\?|\+)?=[ \t]*(\S+)[ \t]*$`)
-	makeReference  = regexp.MustCompile(`\$[({]([A-Za-z0-9_]+)[)}]`)
-	safeRef        = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
-	safeRepo       = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	// A top-level Makefile variable assignment header: [override|export] NAME <op>= <value>.
+	// Leading tabs start recipe commands rather than variable assignments.
+	makeAssignHeader = regexp.MustCompile(`^ *((?:override[ \t]+|export[ \t]+)*)([A-Za-z0-9_]+)[ \t]*((?::{1,3}|\?|\+|!)?=)[ \t]*(.*)$`)
+	// A single-token literal Makefile assignment value such as v1.2.3.
+	makeLiteralValue = regexp.MustCompile(`^\S+$`)
+	// A Makefile variable value reading a module's version from go.mod via go list -m.
+	makeGoListValue = regexp.MustCompile(`^\$\(shell[ \t]+go[ \t]+list[ \t]+-m[ \t]+-f(?:=|[ \t]+)['"]?\{\{\.Version\}\}['"]?[ \t]+(\S+)[ \t]*\)$`)
+	// A Makefile variable value reading a plugin's quoted version from .custom-gcl.yml via sed.
+	makeCustomGCLSedValue  = regexp.MustCompile(`^\$\(shell[ \t]+sed[ \t]+-n[ \t]+'s/\^ \*version: "\\\(v\[\^"\]\*\\\)"/\\1/p'[ \t]+(\S+)[ \t]*\)$`)
+	customGCLQuotedVersion = regexp.MustCompile(`(?m)^ *version: "(v[^"]*)"([^\r\n]*)`)
+	makeReference          = regexp.MustCompile(`\$[({]([A-Za-z0-9_]+)[)}]`)
+	makeExactRef           = regexp.MustCompile(`^\$[({]([A-Za-z0-9_]+)[)}]$`)
+	safeRef                = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+	safeRepo               = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
 // Collect walks fsys and returns every sibling pin named by go.mod,
@@ -79,6 +88,11 @@ var (
 func Collect(fsys fs.FS) ([]Pin, error) {
 	var pins []Pin
 	var problems []error
+	var makefiles []makefileEntry
+	index := pinIndex{
+		customGCL: map[string]customGCLPin{},
+		goMod:     map[[2]string]string{},
+	}
 	err := fs.WalkDir(fsys, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -94,7 +108,11 @@ func Collect(fsys fs.FS) ([]Pin, error) {
 		if err != nil {
 			return err
 		}
-		found, problem := parse(name, data)
+		if path.Base(name) == "Makefile" {
+			makefiles = append(makefiles, makefileEntry{name: name, data: data})
+			return nil
+		}
+		found, problem := parse(name, data, &index)
 		for i := range found {
 			found[i].File = name
 		}
@@ -107,10 +125,39 @@ func Collect(fsys fs.FS) ([]Pin, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scan repository files: %w", err)
 	}
+	for _, mf := range makefiles {
+		found, problem := goRunPins(mf.name, mf.data, &index)
+		for i := range found {
+			found[i].File = mf.name
+		}
+		pins = append(pins, found...)
+		if problem != nil {
+			problems = append(problems, problem)
+		}
+	}
 	return pins, errors.Join(problems...)
 }
 
-var parsers = map[string]func(name string, data []byte) ([]Pin, error){
+type (
+	fileParser    func(name string, data []byte, index *pinIndex) ([]Pin, error)
+	makefileEntry struct {
+		name string
+		data []byte
+	}
+	customGCLPin struct {
+		repo    string
+		version string
+	}
+	pinIndex struct {
+		// customGCL maps single-plugin .custom-gcl.yml paths whose quoted
+		// version line matches the parsed sibling plugin unambiguously.
+		customGCL map[string]customGCLPin
+		// goMod maps (file, module path) to raw unreplaced require versions.
+		goMod map[[2]string]string
+	}
+)
+
+var parsers = map[string]fileParser{
 	"go.mod":          goModPins,
 	"package.json":    gitPins,
 	"bun.lock":        gitPins,
@@ -122,7 +169,7 @@ var parsers = map[string]func(name string, data []byte) ([]Pin, error){
 
 // parserFor returns the parser for a file, or nil. Workflows live under
 // .github/workflows with any name.
-func parserFor(name string) func(name string, data []byte) ([]Pin, error) {
+func parserFor(name string) fileParser {
 	if path.Dir(name) == ".github/workflows" && (path.Ext(name) == ".yml" || path.Ext(name) == ".yaml") {
 		return actionPins
 	}
@@ -131,7 +178,7 @@ func parserFor(name string) func(name string, data []byte) ([]Pin, error) {
 
 // actionPins finds kenn-io actions a workflow or composite action uses, such
 // as kenn-io/actions/sibling-pins@<commit>.
-func actionPins(name string, data []byte) ([]Pin, error) {
+func actionPins(name string, data []byte, _ *pinIndex) ([]Pin, error) {
 	var pins pinList
 	for _, match := range actionUse.FindAllSubmatch(data, -1) {
 		pins.add(newPin(string(match[1]), string(match[2]), fmt.Sprintf("%s: %s", name, match[0])))
@@ -139,7 +186,7 @@ func actionPins(name string, data []byte) ([]Pin, error) {
 	return pins.pins, errors.Join(pins.problems...)
 }
 
-func goModPins(name string, data []byte) ([]Pin, error) {
+func goModPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 	file, err := modfile.Parse(name, data, nil)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", name, err)
@@ -167,7 +214,11 @@ func goModPins(name string, data []byte) ([]Pin, error) {
 			!isSiblingModule(require.Mod.Path) {
 			continue
 		}
-		pins.add(goModulePin(name, require.Mod))
+		pin, err := goModulePin(name, require.Mod)
+		pins.add(pin, err)
+		if err == nil {
+			index.goMod[[2]string{name, require.Mod.Path}] = require.Mod.Version
+		}
 	}
 	return pins.pins, errors.Join(pins.problems...)
 }
@@ -202,35 +253,147 @@ func goRef(version string) (string, error) {
 	return strings.TrimSuffix(version, "+incompatible"), nil
 }
 
+type makeVarKind uint8
+
+const (
+	makeVarUnsupported makeVarKind = iota
+	makeVarLiteral
+	makeVarGoList
+	makeVarCustomGCL
+)
+
+type makeVar struct {
+	kind       makeVarKind
+	value      string
+	overridden bool
+}
+
 // goRunPins finds go run and go install pins. The version is resolved against
 // the repository root, which is where every kenn-io module lives. A version
-// may name a variable that the same Makefile assigns once.
-func goRunPins(name string, data []byte) ([]Pin, error) {
-	variables := map[string]string{}
-	for _, match := range makeAssignment.FindAllSubmatch(data, -1) {
-		variables[string(match[1])] = string(match[2])
-	}
-	var pins pinList
-	for _, match := range goRunPin.FindAllSubmatch(data, -1) {
-		source := fmt.Sprintf("%s: %s", name, match[0])
-		version := makeReference.ReplaceAllStringFunc(string(match[2]), func(reference string) string {
-			if value, ok := variables[makeReference.FindStringSubmatch(reference)[1]]; ok {
-				return value
+// may name a variable that the same Makefile assigns literally or reads from
+// go.mod (`go list -m -f '{{.Version}}'`) or `.custom-gcl.yml` (`sed`).
+// This is a static scanner for ordinary Makefiles, not a GNU Make evaluator.
+func goRunPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
+	vars := map[string]makeVar{}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		header := makeAssignHeader.FindStringSubmatch(line)
+		if header == nil {
+			continue
+		}
+		isOverride := strings.Contains(header[1], "override")
+		key, op, rawValue := header[2], header[3], strings.TrimRight(header[4], " \t")
+		existing, exists := vars[key]
+		if exists && existing.overridden && !isOverride {
+			continue
+		}
+		overridden := existing.overridden || isOverride
+		switch op {
+		case "?=":
+			if exists {
+				continue
 			}
-			return reference
-		})
+		case "+=":
+			if exists {
+				vars[key] = makeVar{kind: makeVarUnsupported, overridden: overridden}
+				continue
+			}
+		case "!=":
+			vars[key] = makeVar{kind: makeVarUnsupported, overridden: overridden}
+			continue
+		}
+		if match := makeGoListValue.FindStringSubmatch(rawValue); match != nil {
+			vars[key] = makeVar{kind: makeVarGoList, value: match[1], overridden: overridden}
+		} else if match := makeCustomGCLSedValue.FindStringSubmatch(rawValue); match != nil {
+			vars[key] = makeVar{kind: makeVarCustomGCL, value: match[1], overridden: overridden}
+		} else if makeLiteralValue.MatchString(rawValue) {
+			vars[key] = makeVar{kind: makeVarLiteral, value: rawValue, overridden: overridden}
+		} else {
+			vars[key] = makeVar{kind: makeVarUnsupported, overridden: overridden}
+		}
+	}
+
+	// Expand single-token module-path variables (such as KIT_MODULE := go.kenn.io/kit)
+	// so `go run $(KIT_MODULE)/cmd/tool@$(KIT_VERSION)` is checked too.
+	expanded := makeReference.ReplaceAllFunc(data, func(reference []byte) []byte {
+		key := makeReference.FindSubmatch(reference)[1]
+		if v, ok := vars[string(key)]; ok && v.kind == makeVarLiteral && strings.HasPrefix(v.value, "go.kenn.io/") && !strings.Contains(v.value, "$") {
+			return []byte(v.value)
+		}
+		return reference
+	})
+
+	makefileDir := path.Dir(name)
+	var pins pinList
+	for _, match := range goRunPin.FindAllSubmatch(expanded, -1) {
+		repo := string(match[1])
+		rawVersion := string(match[2])
+		source := fmt.Sprintf("%s: %s", name, match[0])
+		version := expandMakeRefs(rawVersion, vars)
+		if refMatch := makeExactRef.FindStringSubmatch(rawVersion); refMatch != nil {
+			v := vars[refMatch[1]]
+			switch v.kind {
+			case makeVarGoList:
+				if resolved, ok := resolveGoListVersion(makefileDir, repo, expandMakeRefs(v.value, vars), index); ok {
+					version = resolved
+				}
+			case makeVarCustomGCL:
+				if resolved, ok := resolveCustomGCLVersion(makefileDir, repo, v.value, index); ok {
+					version = resolved
+				}
+			case makeVarUnsupported, makeVarLiteral:
+			}
+		}
 		ref, err := goRef(version)
 		if err != nil {
 			pins.add(Pin{}, fmt.Errorf("%s: %w", source, err))
 			continue
 		}
-		pins.add(newPin(string(match[1]), ref, source))
+		pins.add(newPin(repo, ref, source))
 	}
 	return pins.pins, errors.Join(pins.problems...)
 }
 
+func expandMakeRefs(s string, vars map[string]makeVar) string {
+	return makeReference.ReplaceAllStringFunc(s, func(reference string) string {
+		if v, ok := vars[makeReference.FindStringSubmatch(reference)[1]]; ok && v.kind == makeVarLiteral {
+			return v.value
+		}
+		return reference
+	})
+}
+
+func resolveGoListVersion(makefileDir, repo, modPath string, index *pinIndex) (string, bool) {
+	prefix, _, ok := module.SplitPathVersion(modPath)
+	if !ok {
+		return "", false
+	}
+	modRepo, modDir, ok := siblingRepo(prefix)
+	if !ok || modRepo != repo || modDir != "" {
+		return "", false
+	}
+	version, ok := index.goMod[[2]string{path.Join(makefileDir, "go.mod"), modPath}]
+	return version, ok
+}
+
+func resolveCustomGCLVersion(makefileDir, repo, relPath string, index *pinIndex) (string, bool) {
+	if relPath == "" || path.IsAbs(relPath) || strings.Contains(relPath, "$") ||
+		slices.Contains(strings.Split(relPath, "/"), "..") {
+		return "", false
+	}
+	target := path.Join(makefileDir, relPath)
+	if path.Base(target) != ".custom-gcl.yml" {
+		return "", false
+	}
+	entry, ok := index.customGCL[target]
+	if !ok || entry.repo != repo {
+		return "", false
+	}
+	return entry.version, true
+}
+
 // golangciPins reads the module plugins golangci-lint builds into custom-gcl.
-func golangciPins(name string, data []byte) ([]Pin, error) {
+func golangciPins(name string, data []byte, index *pinIndex) ([]Pin, error) {
 	var config struct {
 		Plugins []struct {
 			Module  string `json:"module"`
@@ -242,16 +405,33 @@ func golangciPins(name string, data []byte) ([]Pin, error) {
 		return nil, fmt.Errorf("parse %s: %w", name, err)
 	}
 	var pins pinList
+	var versionedPlugins int
+	var single customGCLPin
 	for _, plugin := range config.Plugins {
+		if plugin.Version != "" {
+			versionedPlugins++
+		}
 		// A plugin with a path builds from this checkout.
 		if plugin.Path == "" && isSiblingModule(plugin.Module) {
-			pins.add(goModulePin(name, module.Version{Path: plugin.Module, Version: plugin.Version}))
+			pin, err := goModulePin(name, module.Version{Path: plugin.Module, Version: plugin.Version})
+			pins.add(pin, err)
+			if err == nil {
+				single = customGCLPin{repo: pin.Repo, version: plugin.Version}
+			}
+		}
+	}
+	// Index only when the exact sed pattern matches a single line and emits
+	// only the plugin version (no trailing comment or whitespace).
+	if versionedPlugins == 1 && single.repo != "" {
+		matches := customGCLQuotedVersion.FindAllStringSubmatch(string(data), -1)
+		if len(matches) == 1 && matches[0][1] == single.version && matches[0][2] == "" {
+			index.customGCL[name] = single
 		}
 	}
 	return pins.pins, errors.Join(pins.problems...)
 }
 
-func gitPins(name string, data []byte) ([]Pin, error) {
+func gitPins(name string, data []byte, _ *pinIndex) ([]Pin, error) {
 	var pins pinList
 	for _, match := range gitPin.FindAllSubmatch(data, -1) {
 		pins.add(newPin(string(match[1]), string(match[2]), fmt.Sprintf("%s: %s", name, match[0])))

@@ -19,7 +19,11 @@ The action reads these files anywhere in the candidate checkout, except under
   sibling module at a fork fails.
 - `package.json` and `bun.lock`: `github:kenn-io/...` and
   `git+https://github.com/kenn-io/...` dependencies.
-- `Makefile`: `go run` and `go install` of `go.kenn.io/...@VERSION`.
+- `Makefile`: `go run` and `go install` of `go.kenn.io/...@VERSION`, including
+  versions assigned to Makefile variables literally or read via
+  `$(shell go list -m -f '{{.Version}}' <module>)` from `go.mod` or
+  `$(shell sed -n 's/^ *version: "\(v[^"]*\)"/\1/p' .custom-gcl.yml)` from a
+  single-plugin `.custom-gcl.yml`.
 - `.custom-gcl.yml`: `go.kenn.io` golangci-lint plugin versions.
 - `.github/workflows/*.yml`, `action.yml`, and `action.yaml`:
   `uses: kenn-io/...@REF` steps and reusable workflows, including this action's
@@ -121,3 +125,36 @@ GH_TOKEN="$(gh auth token)" go run go.kenn.io/actions/sibling-pins@<commit> --ro
 Go programs can import `go.kenn.io/actions/sibling-pins/siblingpins`, call
 `Collect`, and pass the pins to `GitHub.Check` for structured findings.
 `GitHub.CheckResults` returns every pin with the revision compared.
+
+## Limits
+
+The checker reads only `go.mod`, `package.json`, `bun.lock`, `Makefile`,
+`.custom-gcl.yml`, `action.yml`, `action.yaml`, and `.github/workflows/*.{yml,yaml}`
+outside `node_modules` and `.git`. Pins in included `.mk` files, shell scripts,
+or `go.work` are not read.
+
+`Makefile` scanning is a static single-pass line scanner for ordinary Makefiles,
+not a GNU Make evaluator:
+
+- Variable resolution reads top-level (non-tab-indented) single-line assignments
+  in file order, respects `?=` defaults and `override` precedence, marks `!=`,
+  `+=` on an existing variable, and unrecognized multi-token values as
+  unsupported, and uses each variable's final parsed assignment when expanding
+  `$(VAR)` or `${VAR}` references (one level deep).
+- It does not evaluate GNU Make conditionals (`ifeq`, `ifneq`, `ifdef`,
+  `ifndef`), `:=` vs `=` expansion timing (including command variables assigned
+  with `:=` before a later version reassignment), `include`/`-include`/`sinclude`,
+  `define`/`endef` blocks, `$(eval ...)`, backslash line continuations,
+  target-specific variable overrides (`target: VAR := ...`), single-character
+  Make variables (`$X`), or environment and command-line overrides (`GOFLAGS`,
+  `GOWORK`, `make VAR=...`).
+- Module-path variable expansion resolves single-token `go.kenn.io/...`
+  variables assigned directly (such as `KIT_MODULE := go.kenn.io/kit`); composed
+  or multi-level module-path variables are not expanded.
+- Only the two exact `$(shell ...)` forms listed above resolve automatically;
+  any other `$(shell ...)` command fails as an unsupported revision. `go list -m`
+  reads unreplaced root sibling requirements from `go.mod` in the same directory
+  (submodules, replaced modules, `-modfile`, `-C`, and `go.work` are not
+  resolved). `sed` resolves only single-plugin `.custom-gcl.yml` files under the
+  Makefile's directory whose quoted `version:` line appears once with no
+  trailing text or comments.
