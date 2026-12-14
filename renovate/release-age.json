@@ -27,8 +27,7 @@
       "description": "Group npm and Bun updates into one JavaScript dependencies pull request, so a repository that moves between npm, pnpm, Yarn, and Bun keeps one group. kenn-io packages stay out of it so they keep their own timing. A repository rule that sets another group wins.",
       "matchManagers": ["npm", "bun"],
       "matchPackageNames": ["!@kenn-io/**", "!kenn-io/**"],
-      "groupName": "JavaScript dependencies",
-      "groupSlug": "javascript-dependencies"
+      "groupName": "JavaScript dependencies"
     },
     {
       "description": "Hold HashiCorp OpenTofu/Terraform provider updates during the HCSEC-2026-64 CI investigation until HashiCorp clears release signing and resumes normal releases.",
