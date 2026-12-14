@@ -55,7 +55,7 @@ runs:
           /.github/workflows/
         sparse-checkout-cone-mode: false
     - name: Set up Go for the checker
-      uses: actions/setup-go@v7.0.0 # jactionlint ignore=unpinned-uses
+      uses: actions/setup-go@v7.1.0 # jactionlint ignore=unpinned-uses
       with:
         go-version-file: ${{ github.action_path }}/go.mod
         cache-dependency-path: ${{ github.action_path }}/go.sum
