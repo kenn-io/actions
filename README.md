@@ -62,6 +62,15 @@ The preset does the following:
   The rule matches both the dependency name and package name `typescript`, so
   explicit aliases such as `"@typescript/native": "npm:typescript@7.0.2"` remain
   eligible for updates.
+- Groups updates from Renovate's `npm` manager, which covers npm, pnpm, and
+  Yarn, with updates from its `bun` manager into one "JavaScript dependencies"
+  pull request. A repository that switches package managers keeps the same
+  group. `@kenn-io/*` and `kenn-io/*` packages stay out of it, so they keep
+  their own timing. A repository rule that sets another `groupName` for these
+  packages wins, because Renovate applies repository rules after preset rules.
+  The preset cannot turn on a manager: a repository that sets
+  `enabledManagers` replaces the whole list, so it must list `bun` itself to
+  get Bun updates.
 
 Repositories extending this preset from `main` automatically inherit the
 constraint on their next Renovate run after it merges. Equivalent local
