@@ -12,11 +12,11 @@
     "typecheck": "tsc -p ."
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.4",
     "typescript": "7.0.2"
   },
   "dependencies": {
-    "parse5": "8.0.1",
-    "postcss": "8.5.31"
+    "parse5": "8.1.1",
+    "postcss": "8.5.34"
   }
 }
