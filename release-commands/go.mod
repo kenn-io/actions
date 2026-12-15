@@ -7,8 +7,8 @@ require (
 	github.com/spf13/pflag v1.1.0
 	github.com/stretchr/testify v1.12.1
 	github.com/yuin/goldmark/v2 v2.1.16
-	go.kenn.io/kit v0.67.0
-	mvdan.cc/sh/v3 v3.14.1
+	go.kenn.io/kit v0.68.1
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (
@@ -16,7 +16,7 @@ require (
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/spf13/pathologize v1.1.0 // indirect
-	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 )
