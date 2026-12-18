@@ -16,7 +16,29 @@
     "prCreation": "immediate",
     "schedule": ["at any time"]
   },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^prek\\.toml$/",
+        "/^\\.pre-commit-config\\.ya?ml$/",
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)[ \\t]*(?:minimum_prek_version[ \\t]*[=:]|prek-version:)[ \\t]*[\"']?v?(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "prek",
+      "packageNameTemplate": "j178/prek",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    }
+  ],
   "packageRules": [
+    {
+      "matchPackageNames": ["j178/prek"],
+      "groupName": "prek",
+      "groupSlug": "prek"
+    },
     {
       "description": "TypeScript 7.0 does not expose the compiler API that svelte-check needs. Explicit native aliases are unaffected.",
       "matchDepNames": ["typescript"],

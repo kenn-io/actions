@@ -62,6 +62,9 @@ The preset does the following:
   The rule matches both the dependency name and package name `typescript`, so
   explicit aliases such as `"@typescript/native": "npm:typescript@7.0.2"` remain
   eligible for updates.
+- Tracks `minimum_prek_version` in `prek.toml` and `.pre-commit-config.yaml`
+  and `prek-version` in GitHub workflows alongside the mise pin. Repositories
+  with an `enabledManagers` list need `custom.regex` and, for mise pins, `mise`.
 - Groups updates from Renovate's `npm` manager, which covers npm, pnpm, and
   Yarn, with updates from its `bun` manager into one "JavaScript dependencies"
   pull request. A repository that switches package managers keeps the same
