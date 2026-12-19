@@ -6,6 +6,7 @@ Shared GitHub Actions for kenn-io repositories.
 | --- | --- |
 | [`changes`](changes/README.md) | Runs jobs for changed path groups, with full coverage for unknown paths. |
 | [`first-paint`](first-paint/README.md) | Fails when a page can paint before its stylesheets or fonts are in place. |
+| [`frontmatter`](frontmatter/README.md) | Checks OKF metadata on Markdown changed in a pull request. |
 | [`release-commands`](release-commands/README.md) | Checks documented commands and flags against the latest release. |
 | [`test-report`](test-report/README.md) | Saves a test run's JSON report as an artifact named for its suite and job. |
 | [`sibling-pins`](sibling-pins/README.md) | Blocks a merge that pins a kenn-io sibling at a revision off that sibling's `main`. |

@@ -1,0 +1,20 @@
+name: Check Markdown frontmatter
+description: Check OKF metadata on Markdown files changed since the pull request base.
+
+inputs:
+  base:
+    description: Full commit SHA of the pull request base.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7.0.0 # jactionlint ignore=unpinned-uses
+      with:
+        go-version: '1.27.5'
+        cache: false
+    - name: Check changed Markdown
+      shell: bash
+      env:
+        FRONTMATTER_BASE: ${{ inputs.base }}
+      run: bash "$GITHUB_ACTION_PATH/check.sh"
