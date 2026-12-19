@@ -276,6 +276,28 @@ jobs:
         if: always()
         run: rm -f testdata/fixture.md
 
+  release-image:
+    name: release-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash release-image/test.sh
+      - name: Use the inherited Bake targets in the caller's workspace
+        run: cp release-image/testdata/inherited/docker-bake.hcl docker-bake.hcl
+      - uses: $/release-image
+      - uses: $/release-image
+        id: wrong_version
+        continue-on-error: true
+        with:
+          version-format: bare
+      - name: Check the action rejects a tagged version when bare is required
+        env:
+          OUTCOME: ${{ steps.wrong_version.outcome }}
+        run: test "$OUTCOME" = failure
+
   test-report-unit:
     name: test-report unit
     runs-on: ubuntu-latest
