@@ -1,16 +1,18 @@
 name: Release image
 description: Check the caller's release image targets with Docker Buildx Bake.
+inputs:
+  version-format:
+    description: Expected VERSION build argument, tagged (v1.2.3) or bare (1.2.3).
+    default: tagged
+  commit-format:
+    description: Supply COMMIT as a full SHA (full) or its first eight characters (short).
+    default: full
 runs:
   using: composite
   steps:
     - name: Check release image targets
       shell: bash
       env:
-        VERSION: v1.2.3
-        OCI_VERSION: 1.2.3
-        BUILD_DATE: "2026-01-02T03:04:05Z"
-        COMMIT: "0123456789abcdef0123456789abcdef01234567"
-        REVISION: "0123456789abcdef0123456789abcdef01234567"
-        OCI_OUTPUT_DIR: ${{ runner.temp }}/release-image
-      run: |
-        docker buildx bake --print oci | jq -er -f "$GITHUB_ACTION_PATH/check.jq"
+        VERSION_FORMAT: ${{ inputs.version-format }}
+        COMMIT_FORMAT: ${{ inputs.commit-format }}
+      run: bash "$GITHUB_ACTION_PATH/check.sh"

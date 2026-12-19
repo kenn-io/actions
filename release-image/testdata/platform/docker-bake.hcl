@@ -4,7 +4,14 @@ variable "REVISION" { default = "unknown" }
 variable "BUILD_DATE" { default = "" }
 variable "OCI_OUTPUT_DIR" { default = "./dist" }
 
-target "oci" {
+group "oci" {
+  targets = ["bundles"]
+}
+
+target "base" {}
+
+target "bundles" {
+  contexts = { base = "target:base" }
   name = "oci-${platform.architecture}"
   matrix = {
     platform = [
