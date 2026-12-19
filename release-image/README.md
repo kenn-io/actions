@@ -46,6 +46,8 @@ Docbank can require a bare version in the build argument with this step.
 
 The `oci` group must resolve to exactly these two targets, in either order.
 Nested groups work. Linked build contexts do not count as group members.
+Each target must use the default build operation or `call = "build"`.
+A call such as `check` skips export even if the plan lists an output.
 Each target declares one platform and one output of type `oci`.
 
 | Target | Platform | Output destination |

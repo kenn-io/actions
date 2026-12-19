@@ -16,6 +16,7 @@ target "image" {
 }
 
 target "oci" {
+  call      = "build"
   name      = "oci-${arch}"
   inherits  = ["image"]
   matrix    = { arch = ["amd64", "arm64"] }

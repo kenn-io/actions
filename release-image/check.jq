@@ -15,16 +15,16 @@ def expect_enabled($name; $key):
     else error("\($name).output[0].\($key): expected true, got \($value | tojson)")
     end;
 
-# Linked build contexts also appear in .target. Follow only members of oci.
-def leaves($name):
-  if .group[$name] then
-    .group[$name].targets[] as $member | del(.group[$name]) | leaves($member)
-  else $name end;
-
-expect("group.oci.targets"; ([leaves("oci")] | unique); ["oci-amd64", "oci-arm64"])
+# Bake prints the groups selected by oci. Keep members that resolved to
+# targets, excluding group references and targets used only as linked contexts.
+.target as $targets
+| [.group[].targets[]? | select($targets[.])] as $members
+| expect("group.oci.targets"; ($members | unique); ["oci-amd64", "oci-arm64"])
 | ("amd64", "arm64") as $arch
 | "oci-\($arch)" as $name
 | .target[$name]
+| if (.call | IN(null, "", "build")) then .
+  else error("\($name).call: expected build, got \(.call | tojson)") end
 | expect("\($name).platforms"; .platforms; ["linux/\($arch)"])
 | expect("\($name).output count"; (.output | length); 1)
 | expect("\($name).output[0].type"; .output[0].type; "oci")

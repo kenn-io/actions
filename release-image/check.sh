@@ -4,7 +4,7 @@ set -euo pipefail
 check_release() {
   local expected
   export VERSION="$1" OCI_VERSION="${1#v}" REVISION="$2" BUILD_DATE="$3"
-  export OCI_OUTPUT_DIR="/out/$VERSION"
+  export OCI_OUTPUT_DIR="$4"
   case "$VERSION_FORMAT" in
     tagged) expected="$VERSION" ;;
     bare) expected="$OCI_VERSION" ;;
@@ -25,5 +25,5 @@ check_release() {
 }
 
 # A plan pinned to the first release must fail on the second.
-check_release v1.2.3 0123456789abcdef0123456789abcdef01234567 2026-01-02T03:04:05Z
-check_release v2.4.6 fedcba9876543210fedcba9876543210fedcba98 2026-07-08T09:10:11Z
+check_release v1.2.3 0123456789abcdef0123456789abcdef01234567 2026-01-02T03:04:05Z /runner/oci
+check_release v2.4.6 fedcba9876543210fedcba9876543210fedcba98 2026-07-08T09:10:11Z /tmp/release
