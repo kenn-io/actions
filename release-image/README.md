@@ -40,6 +40,8 @@ Each target declares one platform and one output of type `oci`.
 
 The action supplies sample release values for the following fields. It sets
 `VERSION` and `OCI_VERSION` to distinct values so a mix-up fails the check.
+It supplies the same full commit ID for `COMMIT` and `REVISION`. Each product
+chooses how to pass the commit ID to its binary.
 
 | Field on each target | Expected value |
 | --- | --- |
