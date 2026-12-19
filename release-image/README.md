@@ -32,14 +32,15 @@ repository's `actions.lock`.
 
 The `oci` group must resolve to exactly these two targets, in either order.
 Each target declares one platform and one output of type `oci`.
+Keep the default tar export. The check rejects both `tar=false` and
+`archive=false`, even when the destination ends in `.oci.tar`.
 
 | Target | Platform | Output destination |
 | --- | --- | --- |
 | `oci-amd64` | `linux/amd64` | `${OCI_OUTPUT_DIR}/amd64.oci.tar` |
 | `oci-arm64` | `linux/arm64` | `${OCI_OUTPUT_DIR}/arm64.oci.tar` |
 
-The action supplies sample release values for the following fields. It sets
-`VERSION` and `OCI_VERSION` to distinct values so a mix-up fails the check.
+The action sets `VERSION=v1.2.3` and `OCI_VERSION=1.2.3` for the same release.
 It supplies the same full commit ID for `COMMIT` and `REVISION`. Each product
 chooses how to pass the commit ID to its binary.
 

@@ -7,7 +7,7 @@ runs:
       shell: bash
       env:
         VERSION: v1.2.3
-        OCI_VERSION: 1.2.3-test
+        OCI_VERSION: 1.2.3
         BUILD_DATE: "2026-01-02T03:04:05Z"
         COMMIT: "0123456789abcdef0123456789abcdef01234567"
         REVISION: "0123456789abcdef0123456789abcdef01234567"
