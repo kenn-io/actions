@@ -1,0 +1,15 @@
+name: Release image
+description: Check the caller's release image targets with Docker Buildx Bake.
+runs:
+  using: composite
+  steps:
+    - name: Check release image targets
+      shell: bash
+      env:
+        VERSION: v1.2.3
+        OCI_VERSION: 1.2.3-test
+        BUILD_DATE: "2026-01-02T03:04:05Z"
+        REVISION: "0123456789abcdef0123456789abcdef01234567"
+        OCI_OUTPUT_DIR: ${{ runner.temp }}/release-image
+      run: |
+        docker buildx bake --print oci | jq -er -f "$GITHUB_ACTION_PATH/check.jq"
