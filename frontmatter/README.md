@@ -6,7 +6,10 @@ The repository needs no Go module or secrets.
 
 ```yaml
 name: Documentation
-on: pull_request
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -21,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: kenn-io/actions/frontmatter@main
         with:
-          base: ${{ github.event.pull_request.base.sha }}
+          base: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
 ```
 
 Run `gh actions-lock` in the calling repository to pin both actions and
