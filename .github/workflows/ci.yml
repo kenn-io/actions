@@ -206,6 +206,87 @@ jobs:
           working-directory: ${{ github.workspace }}
           annotations: "false"
 
+  affected-tests:
+    name: affected-tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      # Module-relative source paths let every checkout share Go build cache
+      # entries.
+      GOFLAGS: -trimpath
+    defaults:
+      run:
+        shell: bash
+        working-directory: affected-tests
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: affected-tests/go.mod
+          cache-dependency-path: affected-tests/go.sum
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Check generated lint configuration
+        if: runner.os == 'Linux'
+        run: go run go.kenn.io/kit/cmd/kennlint@v0.38.0 config -check
+      - name: Lint
+        if: runner.os == 'Linux'
+        run: |
+          go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 \
+            custom --destination "$RUNNER_TEMP" --name custom-gcl
+          "$RUNNER_TEMP/custom-gcl" run ./...
+      - name: Write a fixture module
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p a
+          printf 'module example.com/fixture\n' > go.mod
+          printf 'package a\n' | tee a/a.go > a/a_test.go
+          printf '{"variants": [{"name": "linux", "goos": "linux"}]}' > .github/fixture.json
+          printf '{"Action":"fail","Package":"example.com/fixture/a","Test":"TestA"}\n' > "$RUNNER_TEMP/report.json"
+      - uses: $/affected-tests
+        id: affected
+        with:
+          config: .github/fixture.json
+      # This repository's own changes match no fixture package, so both modes
+      # must run everything.
+      - uses: $/affected-tests
+        id: select
+        with:
+          config: .github/fixture.json
+          mode: select
+      - uses: $/affected-tests
+        id: broken
+        continue-on-error: true
+        with:
+          config: .github/missing.json
+          mode: select
+      - name: Check outputs
+        env:
+          ALL: ${{ steps.affected.outputs.all }}
+          SELECT_ALL: ${{ steps.select.outputs.all }}
+          PACKAGES: ${{ steps.select.outputs.packages }}
+          BROKEN: ${{ steps.broken.outcome }}/${{ steps.broken.outputs.all }}
+        run: |
+          test "$ALL" = true
+          test "$SELECT_ALL" = true
+          test "$PACKAGES" = '{"linux":["example.com/fixture/a"]}'
+          test "$BROKEN" = failure/
+      - uses: $/affected-tests/check
+        with:
+          variant: linux
+          skipped: '{"linux":["example.com/fixture/a"]}'
+          reports: ${{ runner.temp }}/report.json
+
   release-commands:
     name: release-commands
     runs-on: ubuntu-latest

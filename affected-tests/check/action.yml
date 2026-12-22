@@ -1,0 +1,34 @@
+name: Check affected tests
+description: >-
+  Compare a run of every test with the affected-tests choice. Warns about each
+  failed test that selection would have skipped, and reports the time it would
+  have saved. Needs Go on the PATH.
+
+inputs:
+  skipped:
+    description: The skipped output of affected-tests.
+    required: true
+  variant:
+    description: The configured variant these tests ran as.
+    required: true
+  reports:
+    description: go test -json files, one glob per line, relative to the workspace.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Compare results with the choice
+      shell: bash
+      env:
+        SKIPPED: ${{ inputs.skipped }}
+        VARIANT: ${{ inputs.variant }}
+        REPORTS: ${{ inputs.reports }}
+        DIR: ${{ github.workspace }}
+        TOOL: ${{ github.action_path }}/..
+        # The caller's build flags and workspace do not apply to this tool.
+        GOFLAGS: ""
+        GOWORK: "off"
+      run: |
+        cd "$TOOL"
+        go run . check --variant "$VARIANT" --skipped "$SKIPPED" --reports "$REPORTS" --dir "$DIR"

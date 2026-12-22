@@ -4,6 +4,7 @@ Shared GitHub Actions for kenn-io repositories.
 
 | Action | Purpose |
 | --- | --- |
+| [`affected-tests`](affected-tests/README.md) | Picks the Go packages whose tests a pull request can affect. |
 | [`changes`](changes/README.md) | Runs jobs for changed path groups, with full coverage for unknown paths. |
 | [`first-paint`](first-paint/README.md) | Fails when a page can paint before its stylesheets or fonts are in place. |
 | [`release-commands`](release-commands/README.md) | Checks documented commands and flags against the latest release. |
