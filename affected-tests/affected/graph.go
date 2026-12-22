@@ -8,6 +8,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -38,6 +40,7 @@ func loadGraph(root, module string, v Variant) (*graph, error) {
 	ctx := build.Default
 	ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled = v.GOOS, v.Arch, v.Cgo
 	ctx.BuildTags = v.Tags
+	ctx.ToolTags = toolTags(v.Arch)
 	ctx.GOPATH = ""
 	err := filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -88,6 +91,21 @@ func loadGraph(root, module string, v Variant) (*graph, error) {
 		return nil, fmt.Errorf("no Go packages for %s", v.Name)
 	}
 	return g, nil
+}
+
+// toolTags replaces the host's CPU feature tags, such as amd64.v1, with the ones
+// the go command sets by default for arch.
+func toolTags(arch string) []string {
+	tags := slices.DeleteFunc(slices.Clone(build.Default.ToolTags), func(tag string) bool {
+		return strings.HasPrefix(tag, runtime.GOARCH+".")
+	})
+	switch arch {
+	case "amd64":
+		tags = append(tags, "amd64.v1")
+	case "arm64":
+		tags = append(tags, "arm64.v8.0")
+	}
+	return tags
 }
 
 func (g *graph) local(imports []string) []string {

@@ -98,7 +98,8 @@ affected-tests gather --repo OWNER/NAME --since 2026-01-01 ~/.cache/affected-tes
 ```
 
 This makes one GitHub API request for each new artifact and each page of
-artifacts, and keeps what it downloads. Check every missed failure by hand: a
+artifacts. It keeps what it downloads and still counts it after GitHub deletes
+the artifact, so run it at least once a month during a longer trial. Check every missed failure by hand: a
 flaky test looks the same as a real miss.
 
 ### Skipping tests
@@ -141,6 +142,9 @@ Audit again after every change to `inputs`. A file that belongs to no package
 runs everything until one entry matches it; from then on, only the packages that
 declare it run. A broad pattern for one package can therefore hide another
 package's read.
+
+A file that a test only writes also counts as read, which can cause a false
+alarm but never hides a read.
 
 Listing a package directory can appear as a missed
 `affected-tests-new-entry` when a test runs `go build`. Ignore it if the

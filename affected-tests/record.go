@@ -56,7 +56,8 @@ type artifact struct {
 }
 
 // runGather downloads the records of a repository and adds them up. It keeps
-// each download, so a later call fetches only what is new.
+// each download, so a later call fetches only what is new and still counts what
+// GitHub has deleted.
 func runGather(ctx context.Context, args []string) error {
 	flags := pflag.NewFlagSet("gather", pflag.ContinueOnError)
 	repo := flags.String("repo", "", "Repository, as owner/name")
@@ -71,7 +72,7 @@ func runGather(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("parse --since: %w", err)
 	}
-	dir := flags.Arg(0)
+	dir := filepath.Join(flags.Arg(0), strings.ReplaceAll(*repo, "/", "-"))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -79,26 +80,64 @@ func runGather(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var records []record
 	for _, a := range artifacts {
-		name := filepath.Join(dir, fmt.Sprintf("%d.zip", a.ID))
-		data, err := os.ReadFile(name)
-		if errors.Is(err, os.ErrNotExist) {
-			if data, err = gh(ctx, fmt.Sprintf("repos/%s/actions/artifacts/%d/zip", *repo, a.ID)); err == nil {
-				err = os.WriteFile(name, data, 0o600)
-			}
+		name := filepath.Join(dir, cacheName(a))
+		if _, err := os.Stat(name); err == nil {
+			continue
 		}
+		data, err := gh(ctx, fmt.Sprintf("repos/%s/actions/artifacts/%d/zip", *repo, a.ID))
 		if err != nil {
 			return fmt.Errorf("artifact %s: %w", a.Name, err)
 		}
-		r, err := readRecord(data)
-		if err != nil {
-			return fmt.Errorf("artifact %s (%d): %w", a.Name, a.ID, err)
+		if err := os.WriteFile(name, data, 0o600); err != nil {
+			// A partial file must not look like a finished download.
+			return fmt.Errorf("save artifact %s: %w", a.Name, errors.Join(err, os.Remove(name)))
 		}
-		records = append(records, r)
+	}
+	records, err := cachedRecords(dir, oldest)
+	if err != nil {
+		return err
 	}
 	total(os.Stdout, records)
 	return nil
+}
+
+const cacheTime = "20060102T150405Z"
+
+// cacheName puts the creation time first, because GitHub forgets it once the
+// artifact expires.
+func cacheName(a artifact) string {
+	return fmt.Sprintf("%s-%d.zip", a.CreatedAt.UTC().Format(cacheTime), a.ID)
+}
+
+// cachedRecords reads every saved record since oldest, including those GitHub
+// no longer keeps.
+func cachedRecords(dir string, oldest time.Time) ([]record, error) {
+	names, err := filepath.Glob(filepath.Join(dir, "*.zip"))
+	if err != nil {
+		return nil, err
+	}
+	var records []record
+	for _, name := range names {
+		stamp, _, _ := strings.Cut(filepath.Base(name), "-")
+		created, err := time.Parse(cacheTime, stamp)
+		if err != nil {
+			return nil, fmt.Errorf("saved record %s: %w", name, err)
+		}
+		if created.Before(oldest) {
+			continue
+		}
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return nil, err
+		}
+		r, err := readRecord(data)
+		if err != nil {
+			return nil, fmt.Errorf("saved record %s: %w", name, err)
+		}
+		records = append(records, r)
+	}
+	return records, nil
 }
 
 // listRecords reads newest first and stops at the first page older than oldest.

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -150,8 +151,9 @@ func TestRecordsAddUp(t *testing.T) {
 `), 0o600))
 	t.Setenv("GITHUB_STEP_SUMMARY", "")
 	t.Setenv("GITHUB_RUN_ATTEMPT", "1")
-	var records []record
-	for _, run := range []string{"7", "8"} {
+	cache := t.TempDir()
+	created := time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC)
+	for i, run := range []string{"7", "8"} {
 		t.Setenv("GITHUB_RUN_ID", run)
 		file := filepath.Join(dir, run+".json")
 		require.NoError(t, runCheck(t.Context(), []string{
@@ -166,10 +168,11 @@ func TestRecordsAddUp(t *testing.T) {
 		_, err = f.Write(data)
 		require.NoError(t, err)
 		require.NoError(t, z.Close())
-		r, err := readRecord(archive.Bytes())
-		require.NoError(t, err)
-		records = append(records, r)
+		a := artifact{ID: int64(i), CreatedAt: created.AddDate(0, 0, i)}
+		require.NoError(t, os.WriteFile(filepath.Join(cache, cacheName(a)), archive.Bytes(), 0o600))
 	}
+	records, err := cachedRecords(cache, created)
+	require.NoError(t, err)
 
 	var out strings.Builder
 	total(&out, records)
@@ -178,6 +181,11 @@ Selection would have run 75% of 4 minutes of test time
 4 failures, of which selection would have missed 1 different ones
   m/b.TestB: run 7 attempt 1, unit; run 8 attempt 1, unit
 `, out.String())
+
+	records, err = cachedRecords(cache, created.AddDate(0, 0, 1))
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	assert.Equal(t, "8", records[0].Run)
 }
 
 func TestReportOnlyNeverLetsCallersSkip(t *testing.T) {
