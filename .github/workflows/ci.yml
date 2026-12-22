@@ -286,6 +286,7 @@ jobs:
           variant: linux
           skipped: '{"linux":["example.com/fixture/a"]}'
           reports: ${{ runner.temp }}/report.json
+          suite: fixture-${{ matrix.os }}
 
   release-commands:
     name: release-commands

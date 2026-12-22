@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -127,6 +129,55 @@ func TestAuditFailsWithoutLogs(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(log, []byte("# test log\nopen ../b/x.go\n"), 0o600))
 	assert.ErrorContains(t, runAudit(t.Context(), append(args, logs)), "1 packages read files")
+}
+
+func TestCustomConfigurationChangeRunsEverything(t *testing.T) {
+	root := pullRequest(t, "change a")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a", "custom.json"),
+		[]byte(`{"variants": [{"name": "linux", "goos": "linux"}], "ignore": ["a/custom.json"]}`), 0o600))
+	s, err := loadSelector(root, "./a/custom.json")
+	require.NoError(t, err)
+	assert.True(t, s.Select([]string{"a/custom.json"}).All)
+}
+
+func TestRecordsAddUp(t *testing.T) {
+	dir := t.TempDir()
+	report := filepath.Join(dir, "report.json")
+	require.NoError(t, os.WriteFile(report, []byte(`{"Action":"fail","Package":"m/b","Test":"TestB"}
+{"Action":"fail","Package":"m/b","Elapsed":30}
+{"Action":"fail","Package":"m/a","Test":"TestA"}
+{"Action":"fail","Package":"m/a","Elapsed":90}
+`), 0o600))
+	t.Setenv("GITHUB_STEP_SUMMARY", "")
+	t.Setenv("GITHUB_RUN_ATTEMPT", "1")
+	var records []record
+	for _, run := range []string{"7", "8"} {
+		t.Setenv("GITHUB_RUN_ID", run)
+		file := filepath.Join(dir, run+".json")
+		require.NoError(t, runCheck(t.Context(), []string{
+			"--variant", "linux", "--skipped", `{"linux": ["m/b"]}`, "--reports", report, "--suite", "unit", "--record", file,
+		}))
+		data, err := os.ReadFile(file)
+		require.NoError(t, err)
+		var archive bytes.Buffer
+		z := zip.NewWriter(&archive)
+		f, err := z.Create("record.json")
+		require.NoError(t, err)
+		_, err = f.Write(data)
+		require.NoError(t, err)
+		require.NoError(t, z.Close())
+		r, err := readRecord(archive.Bytes())
+		require.NoError(t, err)
+		records = append(records, r)
+	}
+
+	var out strings.Builder
+	total(&out, records)
+	assert.Equal(t, `2 runs, 2 test jobs
+Selection would have run 75% of 4 minutes of test time
+4 failures, of which selection would have missed 1 different ones
+  m/b.TestB: run 7 attempt 1, unit; run 8 attempt 1, unit
+`, out.String())
 }
 
 func TestReportOnlyNeverLetsCallersSkip(t *testing.T) {

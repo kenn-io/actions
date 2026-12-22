@@ -23,7 +23,8 @@ import (
 
 const usage = `usage:
   affected-tests select [--root DIR] [--config FILE] [--base REV] [--report-only]
-  affected-tests check --variant NAME --skipped JSON --reports GLOBS [--dir DIR]
+  affected-tests check --variant NAME --skipped JSON --reports GLOBS [--dir DIR] [--suite NAME --record FILE]
+  affected-tests gather --repo OWNER/NAME --since YYYY-MM-DD DIR
   affected-tests audit --variant NAME [--root DIR] [--config FILE] LOG_DIR`
 
 // fullLabel on a pull request, or fullTrailer in its last commit message,
@@ -44,7 +45,7 @@ func run() int {
 		return 2
 	}
 	commands := map[string]func(context.Context, []string) error{
-		"select": runSelect, "check": runCheck, "audit": runAudit,
+		"select": runSelect, "check": runCheck, "gather": runGather, "audit": runAudit,
 	}
 	command, ok := commands[args[0]]
 	if !ok {
@@ -67,6 +68,8 @@ func loadSelector(root, config string) (*affected.Selector, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A different choice of tests must itself be tested in full.
+	c.Full = append(c.Full, filepath.ToSlash(filepath.Clean(config)))
 	return affected.NewSelector(root, c)
 }
 
@@ -265,6 +268,8 @@ func runCheck(_ context.Context, args []string) error {
 	skipped := flags.String("skipped", "", "The skipped output of select")
 	reports := flags.String("reports", "", "go test -json files, one glob per line")
 	dir := flags.String("dir", ".", "Directory that relative report globs start from")
+	suite := flags.String("suite", "", "Name of this test job in the record")
+	recordFile := flags.String("record", "", "File to write the comparison to as JSON")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -294,6 +299,7 @@ func runCheck(_ context.Context, args []string) error {
 		if err = errors.Join(err, f.Close()); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
+		total.Failed = append(total.Failed, o.Failed...)
 		total.Missed = append(total.Missed, o.Missed...)
 		total.Selected += o.Selected
 		total.Skipped += o.Skipped
@@ -306,6 +312,15 @@ func runCheck(_ context.Context, args []string) error {
 		fmt.Fprintf(&text, "- Would have missed a failure: `%s`\n", m)
 	}
 	fmt.Print(text.String())
+	if *recordFile != "" {
+		if err := writeRecord(*recordFile, record{
+			Variant: *variant, Suite: *suite, SkippedPackages: list,
+			SelectedSeconds: total.Selected.Seconds(), SkippedSeconds: total.Skipped.Seconds(),
+			Failed: total.Failed, Missed: total.Missed,
+		}); err != nil {
+			return fmt.Errorf("write record: %w", err)
+		}
+	}
 	if name := os.Getenv("GITHUB_STEP_SUMMARY"); name != "" {
 		return appendFile(name, text.String()+"\n")
 	}
@@ -360,7 +375,9 @@ func runAudit(_ context.Context, args []string) error {
 	}
 	var reads []affected.Read
 	for _, name := range logs {
-		stem, _, _ := strings.Cut(filepath.Base(name), ".")
+		// Only the last two dots are ours; a directory name can hold others.
+		stem := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
+		stem = strings.TrimSuffix(stem, filepath.Ext(stem))
 		dir := strings.ReplaceAll(stem, "%", "/")
 		if dir == "ROOT" {
 			dir = "."
@@ -375,13 +392,19 @@ func runAudit(_ context.Context, args []string) error {
 		}
 		reads = append(reads, r...)
 	}
-	missed := selector.Audit(*variant, reads)
+	missed, err := selector.Audit(*variant, reads)
+	if err != nil {
+		return err
+	}
 	for _, m := range missed {
 		fmt.Printf("%s: tests read %d files that would not select them\n", m.Dir, len(m.Files))
 		for i, f := range m.Files {
 			if i == 12 {
 				fmt.Printf("  and %d more\n", len(m.Files)-i)
 				break
+			}
+			if listed, ok := strings.CutSuffix(f, affected.NewEntry); ok {
+				f = listed + "* (the test lists this directory)"
 			}
 			fmt.Println("  " + f)
 		}

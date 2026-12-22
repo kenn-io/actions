@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"time"
 )
 
 // Outcome compares a plan with a run that executed every test.
 type Outcome struct {
-	// Missed are failed tests in packages the plan would have skipped.
+	// Failed are all tests that failed for good.
+	Failed []string
+	// Missed are the failed ones in packages the plan would have skipped.
 	Missed []string
 	// Selected and Skipped are summed package test times.
 	Selected, Skipped time.Duration
@@ -51,15 +54,23 @@ func Check(plan VariantPlan, events io.Reader) (Outcome, error) {
 		return Outcome{}, fmt.Errorf("read test events: %w", err)
 	}
 	for k, action := range last {
-		if action != "fail" || !slices.Contains(plan.Skipped, k.pkg) {
+		if action != "fail" {
 			continue
 		}
-		if k.test == "" {
-			out.Missed = append(out.Missed, k.pkg)
-		} else {
-			out.Missed = append(out.Missed, k.pkg+"."+k.test)
+		name := k.pkg
+		if k.test != "" {
+			name += "." + k.test
+		} else if slices.ContainsFunc(slices.Collect(maps.Keys(last)), func(t key) bool {
+			return t.pkg == k.pkg && t.test != "" && last[t] == "fail"
+		}) {
+			continue // The package failed because of a test counted on its own.
+		}
+		out.Failed = append(out.Failed, name)
+		if slices.Contains(plan.Skipped, k.pkg) {
+			out.Missed = append(out.Missed, name)
 		}
 	}
+	slices.Sort(out.Failed)
 	slices.Sort(out.Missed)
 	return out, nil
 }

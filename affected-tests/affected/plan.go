@@ -218,7 +218,10 @@ func (s *Selector) own(f string, changes []change, note func(string)) error {
 		case exists(os.DirFS(s.root), f) || s.outsideModule(dir):
 			return errUnowned
 		default:
-			// Nothing can still import a package that is gone.
+			// An importer left behind no longer compiles.
+			for i := range changes {
+				changes[i].built[dir] = "removed " + f
+			}
 			note("its package was removed")
 		}
 		return nil

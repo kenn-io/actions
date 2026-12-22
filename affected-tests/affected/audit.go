@@ -27,7 +27,10 @@ type MissedRead struct {
 
 // Audit replays every read as a one-file change and returns the packages whose
 // tests that change would have skipped.
-func (s *Selector) Audit(variant string, reads []Read) []MissedRead {
+func (s *Selector) Audit(variant string, reads []Read) ([]MissedRead, error) {
+	if !slices.ContainsFunc(s.graphs, func(g *graph) bool { return g.variant.Name == variant }) {
+		return nil, fmt.Errorf("no variant %q in the configuration", variant)
+	}
 	byFile := map[string][]string{}
 	for _, r := range reads {
 		byFile[r.File] = append(byFile[r.File], r.Dir)
@@ -52,11 +55,11 @@ func (s *Selector) Audit(variant string, reads []Read) []MissedRead {
 		slices.Sort(missed[dir])
 		out = append(out, MissedRead{dir, missed[dir]})
 	}
-	return out
+	return out, nil
 }
 
-// newEntry stands for a file that could appear in a directory a test lists.
-const newEntry = "affected-tests-new-entry"
+// NewEntry stands for a file that could appear in a directory a test lists.
+const NewEntry = "affected-tests-new-entry"
 
 // ReadsFromTestlog returns the module files in a log written by a test binary's
 // -test.testlogfile flag, which records what the test process itself opens.
@@ -138,7 +141,7 @@ func addRead(seen map[Read]bool, root, dir, name string) {
 		return // The test created and removed it.
 	}
 	if info.IsDir() {
-		rel = path.Join(rel, newEntry)
+		rel = path.Join(rel, NewEntry)
 	}
 	seen[Read{dir, rel}] = true
 }

@@ -16,7 +16,7 @@ const testConfig = `{
     {"name": "linux", "goos": "linux", "tags": ["fancy"], "cgo": true},
     {"name": "windows", "goos": "windows", "cgo": true}
   ],
-  "ignore": ["docs/**", "*.md"],
+  "ignore": ["docs/**", "*.md", "assets/**"],
   "full": ["scripts/ci.sh"],
   "inputs": {
     "e2e": {"packages": ["cmd/app"]},
@@ -46,6 +46,8 @@ var module = map[string]string{
 	"win/win_windows_test.go":      "package win\n",
 	"mac/mac_darwin.go":            "package mac\n",
 	"e2e/e2e_test.go":              "package e2e\n",
+	"left/left.go":                 "package left\n\nimport _ \"example.com/m/gone\"\n",
+	"left/left_test.go":            "package left\n",
 	"lint/lint_test.go":            "package lint\n",
 	"migrate/migrate.go":           "package migrate\n",
 	"migrate/migrate_test.go":      "package migrate\n",
@@ -99,7 +101,8 @@ func TestSelect(t *testing.T) {
 		"migration beside its package":          {[]string{"migrate/sql/0002_new.sql"}, "migrate", "migrate"},
 		"ignored":                               {[]string{"docs/guide.md", "README.md"}, "", ""},
 		"declared input":                        {[]string{"schema/schema.sql"}, "lint", "lint"},
-		"removed package":                       {[]string{"gone/gone.go"}, "lint", "lint"},
+		"removed package":                       {[]string{"unused/unused.go"}, "lint", "lint"},
+		"removed package still imported":        {[]string{"gone/gone.go"}, "left lint", "left lint"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := s.Select(tc.files)
@@ -127,7 +130,7 @@ func TestSelectRunsEverythingWhenUnsure(t *testing.T) {
 			assert.True(t, p.All)
 			require.Len(t, p.Reasons, 1)
 			assert.Contains(t, p.Reasons[0], file)
-			assert.Equal(t, "assets base e2e lint mid migrate tagged user", selected(p, "linux"))
+			assert.Equal(t, "assets base e2e left lint mid migrate tagged user", selected(p, "linux"))
 			assert.Empty(t, p.Variants["linux"].Skipped)
 		})
 	}
@@ -155,20 +158,24 @@ func TestRejectsConfigurationThatWouldHideTests(t *testing.T) {
 
 func TestAuditFindsUndeclaredReads(t *testing.T) {
 	s := newSelector(t, testConfig)
-	missed := s.Audit("linux", []Read{
+	missed, err := s.Audit("linux", []Read{
 		{"base", "base/testdata/in.txt"},    // own testdata
 		{"mid", "base/base.go"},             // an import
 		{"mid", "web/app.ts"},               // nobody owns it, so it runs everything
 		{"lint", "schema/schema.sql"},       // declared
 		{"user", "schema/schema.sql"},       // declared for another package only
 		{"user", "base/base.go"},            // unrelated source
-		{"base", "migrate/sql/" + newEntry}, // lists another package's directory
+		{"base", "migrate/sql/" + NewEntry}, // lists another package's directory
 		{"win", "docs/guide.md"},            // not part of this variant
 	})
+	require.NoError(t, err)
 	assert.Equal(t, []MissedRead{
-		{"base", []string{"migrate/sql/" + newEntry}},
+		{"base", []string{"migrate/sql/" + NewEntry}},
 		{"user", []string{"base/base.go", "schema/schema.sql"}},
 	}, missed)
+
+	_, err = s.Audit("typo", nil)
+	assert.ErrorContains(t, err, `no variant "typo"`)
 }
 
 func TestReadsFromLogs(t *testing.T) {
@@ -180,7 +187,7 @@ func TestReadsFromLogs(t *testing.T) {
 		filepath.Join(root, "docs")+"\nchdir "+filepath.Join(root, "mid")+"\nopen ../schema/schema.sql\nopen "+filepath.Join(logs, "a.tl")+"\n"), 0o600))
 	reads, err := ReadsFromTestlog(root, "base", testlog)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []Read{{"base", "base/testdata/in.txt"}, {"base", "docs/" + newEntry}, {"base", "schema/schema.sql"}}, reads)
+	assert.ElementsMatch(t, []Read{{"base", "base/testdata/in.txt"}, {"base", "docs/" + NewEntry}, {"base", "schema/schema.sql"}}, reads)
 
 	strace := filepath.Join(logs, "a.st")
 	require.NoError(t, os.WriteFile(strace, []byte(
@@ -206,7 +213,7 @@ func TestCheck(t *testing.T) {
 {"Action":"fail","Package":"m/run","Elapsed":4}
 `))
 	require.NoError(t, err)
-	assert.Equal(t, Outcome{Missed: []string{"m/skipped", "m/skipped.TestReal"}, Selected: 4 * time.Second, Skipped: 4500 * time.Millisecond}, out)
+	assert.Equal(t, Outcome{Failed: []string{"m/run.TestKnown", "m/skipped.TestReal"}, Missed: []string{"m/skipped.TestReal"}, Selected: 4 * time.Second, Skipped: 4500 * time.Millisecond}, out)
 
 	_, err = Check(plan, strings.NewReader("not json\n"))
 	assert.Error(t, err)
