@@ -206,6 +206,19 @@ jobs:
           working-directory: ${{ github.workspace }}
           annotations: "false"
 
+  frontmatter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - run: bash frontmatter/test.sh
+
   release-commands:
     name: release-commands
     runs-on: ubuntu-latest
