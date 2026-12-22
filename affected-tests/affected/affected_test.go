@@ -62,8 +62,13 @@ var module = map[string]string{
 
 func newSelector(t *testing.T, config string) *Selector {
 	t.Helper()
+	return selectorFor(t, module, config)
+}
+
+func selectorFor(t *testing.T, files map[string]string, config string) *Selector {
+	t.Helper()
 	root := t.TempDir()
-	for name, text := range module {
+	for name, text := range files {
 		name = filepath.Join(root, filepath.FromSlash(name))
 		require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o755))
 		require.NoError(t, os.WriteFile(name, []byte(text), 0o600))
@@ -137,8 +142,7 @@ func TestSelectRunsEverythingWhenUnsure(t *testing.T) {
 }
 
 func TestSelectUsesCPUFeaturesOfTheTargetArchitecture(t *testing.T) {
-	root := t.TempDir()
-	for name, text := range map[string]string{
+	s := selectorFor(t, map[string]string{
 		"go.mod":          "module example.com/m\n",
 		"arm/arm.go":      "package arm\n",
 		"amd/amd.go":      "package amd\n",
@@ -146,16 +150,8 @@ func TestSelectUsesCPUFeaturesOfTheTargetArchitecture(t *testing.T) {
 		"use/arm.go":      "//go:build arm64.v8.0\n\npackage use\n\nimport _ \"example.com/m/arm\"\n",
 		"use/amd.go":      "//go:build amd64.v1\n\npackage use\n\nimport _ \"example.com/m/amd\"\n",
 		"use/use_test.go": "package use\n",
-	} {
-		name = filepath.Join(root, filepath.FromSlash(name))
-		require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o755))
-		require.NoError(t, os.WriteFile(name, []byte(text), 0o600))
-	}
-	c, err := ParseConfig([]byte(`{"variants": [
-		{"name": "arm", "goos": "linux", "goarch": "arm64"}, {"name": "amd", "goos": "linux", "goarch": "amd64"}]}`))
-	require.NoError(t, err)
-	s, err := NewSelector(root, c)
-	require.NoError(t, err)
+	}, `{"variants": [
+		{"name": "arm", "goos": "linux", "goarch": "arm64"}, {"name": "amd", "goos": "linux", "goarch": "amd64"}]}`)
 
 	p := s.Select([]string{"arm/arm.go"})
 	assert.Equal(t, "use", selected(p, "arm"))
@@ -163,6 +159,38 @@ func TestSelectUsesCPUFeaturesOfTheTargetArchitecture(t *testing.T) {
 	p = s.Select([]string{"amd/amd.go"})
 	assert.Empty(t, selected(p, "arm"))
 	assert.Equal(t, "use", selected(p, "amd"))
+}
+
+func TestSelectFindsImportersOfAPackageRemovedFromOneBuild(t *testing.T) {
+	// The change deleted lib/lib_linux.go and cmd/tool/tool_linux.go.
+	s := selectorFor(t, map[string]string{
+		"go.mod":                   "module example.com/m\n",
+		"lib/lib_windows.go":       "package lib\n",
+		"use/use.go":               "package use\n\nimport _ \"example.com/m/lib\"\n",
+		"use/use_test.go":          "package use\n",
+		"cmd/tool/tool_windows.go": "package main\n",
+		"e2e/e2e_test.go":          "package e2e\n",
+		"other/other_test.go":      "package other\n",
+	}, `{"variants": [{"name": "linux", "goos": "linux"}, {"name": "windows", "goos": "windows"}],
+		"inputs": {"e2e": {"packages": ["cmd/tool"]}}}`)
+	assert.Equal(t, "use", selected(s.Select([]string{"lib/lib_linux.go"}), "linux"))
+	assert.Equal(t, "e2e", selected(s.Select([]string{"cmd/tool/tool_linux.go"}), "linux"))
+}
+
+func TestSelectRunsTheTopLevelPackageBesideDeclaredReaders(t *testing.T) {
+	s := selectorFor(t, map[string]string{
+		"go.mod":              "module example.com/m\n",
+		"root_test.go":        "package m\n",
+		"reader/r_test.go":    "package reader\n",
+		"other/other_test.go": "package other\n",
+	}, `{"variants": [{"name": "linux", "goos": "linux"}],
+		"inputs": {"reader": {"files": ["testdata/shared.json", "schema.json"]}}}`)
+	for _, file := range []string{"testdata/shared.json", "schema.json"} {
+		p := s.Select([]string{file})
+		assert.False(t, p.All)
+		assert.Equal(t, "example.com/m reader", selected(p, "linux"), file)
+	}
+	assert.True(t, s.Select([]string{"testdata/undeclared.json"}).All)
 }
 
 func TestRejectsConfigurationThatWouldHideTests(t *testing.T) {

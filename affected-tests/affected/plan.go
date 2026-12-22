@@ -3,6 +3,7 @@ package affected
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"os"
 	"path"
@@ -195,38 +196,39 @@ func (s *Selector) own(f string, changes []change, note func(string)) error {
 		dir, inTestdata = path.Clean(strings.TrimPrefix(before, "/")), true
 	}
 	if strings.HasSuffix(f, ".go") && !inTestdata {
+		// Mark every build, even one that no longer has the package: an importer
+		// left behind there does not compile. A mark nobody imports does nothing.
+		kind := "source of "
 		owned, excluded := false, false
 		for i, g := range s.graphs {
-			if g.pkgs[dir] == nil {
-				excluded = excluded || g.excluded[dir]
-				continue
-			}
-			owned = true
 			if strings.HasSuffix(f, "_test.go") {
+				kind = "tests of "
 				changes[i].tests[dir] = "tests changed in " + f
 			} else {
 				changes[i].built[dir] = "changed " + f
 			}
+			owned = owned || g.pkgs[dir] != nil
+			excluded = excluded || g.excluded[dir]
 		}
 		switch {
-		case owned && strings.HasSuffix(f, "_test.go"):
-			note("tests of " + dir)
 		case owned:
-			note("source of " + dir)
+			note(kind + dir)
 		case excluded:
 			return errors.New("no configured variant builds it")
 		case exists(os.DirFS(s.root), f) || s.outsideModule(dir):
 			return errUnowned
 		default:
-			// An importer left behind no longer compiles.
-			for i := range changes {
-				changes[i].built[dir] = "removed " + f
-			}
 			note("its package was removed")
 		}
 		return nil
 	}
-	// The module root holds too many unrelated files to own them.
+	// The module root holds too many unrelated files to own them, but a package
+	// there may read them, so it runs beside any package that declares them.
+	if path.Dir(f) == "." || strings.HasPrefix(f, "testdata/") {
+		for i := range changes {
+			changes[i].tests["."] = "may read " + f
+		}
+	}
 	for ; dir != "."; dir = path.Dir(dir) {
 		owned := false
 		for i, g := range s.graphs {
@@ -276,9 +278,11 @@ func (s *Selector) resolve(g *graph, c change) VariantPlan {
 			if _, ok := matchAny([]string{key}, dir); !ok {
 				continue
 			}
-			for d := range g.pkgs {
-				if _, ok := matchAny(in.Packages, d); ok {
-					testers[d] = append(testers[d], dir)
+			for _, dirs := range []iter.Seq[string]{maps.Keys(g.pkgs), maps.Keys(c.built)} {
+				for d := range dirs {
+					if _, ok := matchAny(in.Packages, d); ok {
+						testers[d] = append(testers[d], dir)
+					}
 				}
 			}
 		}
