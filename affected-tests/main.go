@@ -355,6 +355,9 @@ func runAudit(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(logs) == 0 {
+		return fmt.Errorf("no logs in %s", flags.Arg(0))
+	}
 	var reads []affected.Read
 	for _, name := range logs {
 		stem, _, _ := strings.Cut(filepath.Base(name), ".")

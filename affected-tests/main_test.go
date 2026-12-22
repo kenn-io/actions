@@ -115,6 +115,20 @@ func TestExpandReports(t *testing.T) {
 	assert.ElementsMatch(t, names, got)
 }
 
+func TestAuditFailsWithoutLogs(t *testing.T) {
+	root := pullRequest(t, "change a")
+	args := []string{"--root", root, "--variant", "linux"}
+	require.ErrorContains(t, runAudit(t.Context(), append(args, t.TempDir())), "no logs")
+
+	logs := t.TempDir()
+	log := filepath.Join(logs, "a.1.tl")
+	require.NoError(t, os.WriteFile(log, []byte("# test log\nopen x.go\n"), 0o600))
+	require.NoError(t, runAudit(t.Context(), append(args, logs)))
+
+	require.NoError(t, os.WriteFile(log, []byte("# test log\nopen ../b/x.go\n"), 0o600))
+	assert.ErrorContains(t, runAudit(t.Context(), append(args, logs)), "1 packages read files")
+}
+
 func TestReportOnlyNeverLetsCallersSkip(t *testing.T) {
 	plan := affected.Plan{Variants: map[string]affected.VariantPlan{"linux": {
 		Selected: []affected.Package{{Path: "m/a", Why: "changed"}}, Skipped: []string{"m/b"},
