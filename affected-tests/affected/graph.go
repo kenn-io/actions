@@ -18,7 +18,7 @@ import (
 // module root.
 type pkg struct {
 	dir         string
-	hasTests    bool
+	listed      bool     // whether ./... matches it
 	imports     []string // in-module directories
 	testImports []string
 	embed       []string
@@ -29,15 +29,15 @@ type graph struct {
 	variant Variant
 	module  string
 	pkgs    map[string]*pkg
-	// unbuilt holds the Go files that this variant's build constraints leave out.
-	unbuilt map[string]bool
+	// compiled holds every file this variant builds into a package or its tests.
+	compiled map[string]bool
 }
 
 // loadGraph parses package clauses, build constraints, imports, and embeds. It
 // resolves nothing outside the module, so it needs no downloaded modules and
 // can describe any operating system from any other.
 func loadGraph(root, module string, v Variant) (*graph, error) {
-	g := &graph{variant: v, module: module, pkgs: map[string]*pkg{}, unbuilt: map[string]bool{}}
+	g := &graph{variant: v, module: module, pkgs: map[string]*pkg{}, compiled: map[string]bool{}}
 	ctx := build.Default
 	ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled = v.GOOS, v.Arch, v.Cgo
 	ctx.BuildTags = v.Tags
@@ -80,7 +80,7 @@ func loadGraph(root, module string, v Variant) (*graph, error) {
 				return nil, err
 			}
 			if p := g.pkgs[dir]; p != nil {
-				p.hasTests = false
+				p.listed = false
 				queue = append(queue, p)
 			}
 		}
@@ -109,20 +109,23 @@ func toolTags(arch string) []string {
 // load reads the package in dir, if this variant builds one there.
 func (g *graph) load(ctx build.Context, root, dir string) error {
 	p, err := ctx.ImportDir(filepath.Join(root, filepath.FromSlash(dir)), build.IgnoreVendor)
-	if p != nil {
-		for _, name := range p.IgnoredGoFiles {
-			g.unbuilt[path.Join(dir, name)] = true
-		}
-	}
 	if _, ok := errors.AsType[*build.NoGoError](err); ok {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read package %s for %s: %w", dir, g.variant.Name, err)
 	}
+	for _, names := range [][]string{
+		p.GoFiles, p.CgoFiles, p.TestGoFiles, p.XTestGoFiles, p.CFiles, p.CXXFiles, p.MFiles,
+		p.HFiles, p.FFiles, p.SFiles, p.SwigFiles, p.SwigCXXFiles, p.SysoFiles,
+	} {
+		for _, name := range names {
+			g.compiled[path.Join(dir, name)] = true
+		}
+	}
 	g.pkgs[dir] = &pkg{
 		dir:         dir,
-		hasTests:    len(p.TestGoFiles)+len(p.XTestGoFiles) > 0,
+		listed:      true,
 		imports:     g.local(p.Imports),
 		testImports: append(g.local(p.TestImports), g.local(p.XTestImports)...),
 		embed:       p.EmbedPatterns,

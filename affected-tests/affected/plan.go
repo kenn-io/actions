@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/bmatcuk/doublestar/v4"
 )
 
 // Plan says which packages' tests to run, and why.
@@ -44,6 +46,8 @@ type Selector struct {
 	root   string
 	config Config
 	graphs []*graph
+	// full is a reason to run everything whatever changed.
+	full string
 }
 
 // NewSelector reads the module checked out at root.
@@ -64,14 +68,21 @@ func NewSelector(root string, config Config) (*Selector, error) {
 		}
 		s.graphs = append(s.graphs, g)
 	}
+	if strings.Contains(string(gomod), "=> .") {
+		s.full = "go.mod replaces a module with a local directory, which can import this module back"
+	}
 	return s, s.checkInputs()
 }
 
-// checkInputs rejects an entry that names no package, so a rename cannot
+// checkInputs rejects an entry that matches nothing, so a rename cannot
 // silently drop a declared dependency.
 func (s *Selector) checkInputs() error {
-	for dir, in := range s.config.Inputs {
-		for _, want := range append([]string{dir}, in.Packages...) {
+	for key, in := range s.config.Inputs {
+		for _, want := range append([]string{key}, in.Packages...) {
+			// One stale name in braces would hide behind the others.
+			if strings.Contains(want, "{") {
+				return fmt.Errorf("inputs entry %q: list each package on its own", want)
+			}
 			if !slices.ContainsFunc(s.graphs, func(g *graph) bool {
 				for d := range g.pkgs {
 					if _, ok := matchAny([]string{want}, d); ok {
@@ -81,6 +92,15 @@ func (s *Selector) checkInputs() error {
 				return false
 			}) {
 				return fmt.Errorf("inputs entry %q matches no package", want)
+			}
+		}
+		for _, want := range in.Files {
+			found, err := doublestar.Glob(os.DirFS(s.root), want, doublestar.WithFilesOnly())
+			if err != nil {
+				return fmt.Errorf("inputs entry %q: %w", want, err)
+			}
+			if len(found) == 0 {
+				return fmt.Errorf("inputs entry %q matches no file", want)
 			}
 		}
 	}
@@ -93,7 +113,7 @@ func (s *Selector) Full(reasons ...string) Plan {
 	for _, g := range s.graphs {
 		vp := VariantPlan{Selected: []Package{}, Skipped: []string{}}
 		for _, dir := range slices.Sorted(maps.Keys(g.pkgs)) {
-			if g.pkgs[dir].hasTests {
+			if g.pkgs[dir].listed {
 				vp.Selected = append(vp.Selected, Package{g.importPath(dir), "full run"})
 			}
 		}
@@ -116,6 +136,9 @@ func (s *Selector) Select(files []string) Plan {
 		changes[i] = change{map[string]string{}, map[string]string{}}
 	}
 	var reasons []string
+	if s.full != "" {
+		reasons = append(reasons, s.full)
+	}
 	var effects []File
 	for _, f := range files {
 		effect, err := s.apply(f, changes)
@@ -174,57 +197,58 @@ func (s *Selector) apply(f string, changes []change) (string, error) {
 			}
 		}
 	}
-	placed, err := s.place(f, changes, note)
-	if err != nil {
-		return "", err
-	}
+	placed := s.place(f, changes, note)
 	isGo := strings.HasSuffix(f, ".go")
 	if g, ok := matchAny(s.config.Ignore, f); ok && !isGo {
 		note("otherwise ignored by " + g)
 	} else if !placed && (isGo || len(effects) == 0) {
 		// A package that reads every Go file does not stand for all users of one.
-		return "", errors.New("not known to belong to any package")
+		return "", errors.New("no package is known to use it")
 	}
 	return strings.Join(effects, "; "), nil
 }
 
-// place finds the package that a Go file or a testdata file belongs to.
-func (s *Selector) place(f string, changes []change, note func(string)) (bool, error) {
-	dir := path.Dir(f)
-	loaded := func(dir string) bool {
-		return slices.ContainsFunc(s.graphs, func(g *graph) bool { return g.pkgs[dir] != nil })
-	}
-	before, _, inTestdata := strings.Cut("/"+f, "/testdata/")
-	if strings.HasSuffix(f, ".go") && (!inTestdata || loaded(dir)) {
-		if s.inNestedModule(f) {
-			return false, nil
-		}
-		if exists(os.DirFS(s.root), f) && !slices.ContainsFunc(s.graphs, func(g *graph) bool {
-			return g.pkgs[dir] != nil && !g.unbuilt[f]
-		}) {
-			return false, errors.New("no configured variant builds it")
-		}
-		// Mark every build, even one that no longer has the package: an importer
-		// left behind there does not compile. A mark nobody imports does nothing.
+// place marks the packages that compile f or own the testdata that holds it, and
+// reports whether there are any. It marks a package in every build, even one
+// that no longer has it: an importer left behind there does not compile. A mark
+// nobody imports does nothing.
+func (s *Selector) place(f string, changes []change, note func(string)) bool {
+	built := func(dir, why string) {
 		for i := range changes {
-			if strings.HasSuffix(f, "_test.go") {
-				changes[i].tests[dir] = "tests changed in " + f
-			} else {
-				changes[i].built[dir] = "changed " + f
-			}
+			changes[i].built[dir] = why + f
 		}
-		note("Go file of " + dir)
-		return true, nil
+	}
+	placed := false
+	dir := path.Dir(f)
+	inTestdata := strings.Contains("/"+f, "/testdata/")
+	compiled := slices.ContainsFunc(s.graphs, func(g *graph) bool { return g.compiled[f] })
+	removed := strings.HasSuffix(f, ".go") && !exists(os.DirFS(s.root), f)
+	if compiled || removed {
+		if strings.HasSuffix(f, "_test.go") {
+			for i := range changes {
+				changes[i].tests[dir] = "tests changed in " + f
+			}
+		} else {
+			built(dir, "changed ")
+		}
+		if compiled || !inTestdata && !s.inNestedModule(f) {
+			note("source of " + dir)
+			placed = true
+		}
 	}
 	// A test helper can read its testdata on behalf of its importers.
-	if owner := path.Clean(strings.TrimPrefix(before, "/")); inTestdata && loaded(owner) {
-		for i := range changes {
-			changes[i].built[owner] = "testdata changed in " + f
+	for owner := dir; owner != "."; owner = path.Dir(owner) {
+		if path.Base(owner) != "testdata" {
+			continue
 		}
-		note("testdata of " + owner)
-		return true, nil
+		owner := path.Dir(owner)
+		if slices.ContainsFunc(s.graphs, func(g *graph) bool { return g.pkgs[owner] != nil }) {
+			built(owner, "testdata changed in ")
+			note("testdata of " + owner)
+			placed = true
+		}
 	}
-	return false, nil
+	return placed
 }
 
 // inNestedModule reports whether f belongs to another module, which this
@@ -291,7 +315,7 @@ func (s *Selector) resolve(g *graph, c change) VariantPlan {
 	}
 	vp := VariantPlan{Selected: []Package{}, Skipped: []string{}}
 	for _, dir := range slices.Sorted(maps.Keys(g.pkgs)) {
-		if !g.pkgs[dir].hasTests {
+		if !g.pkgs[dir].listed {
 			continue
 		}
 		if reason, ok := why[dir]; ok {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,7 +54,7 @@ func pullRequest(t *testing.T, message string) string {
 	return root
 }
 
-func event(t *testing.T, name, payload string) {
+func writeEvent(t *testing.T, name, payload string) {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "event.json")
 	require.NoError(t, os.WriteFile(file, []byte(payload), 0o600))
@@ -68,17 +67,20 @@ func TestChoose(t *testing.T) {
 		event, payload, message string
 		all                     bool
 	}{
-		"pull request compares with its own base": {"pull_request", `{"pull_request": {"labels": [{"name": "bug"}]}}`, "change a", false},
-		"label":            {"pull_request", `{"pull_request": {"labels": [{"name": "full-tests"}]}}`, "change a", true},
-		"commit trailer":   {"pull_request", `{}`, "change a\n\nFull-Tests: true", true},
-		"unreadable event": {"pull_request", `{`, "change a", true},
-		"push to main":     {"push", `{}`, "change a", true},
-		"merge queue":      {"merge_group", `{}`, "change a", true},
-		"manual run":       {"workflow_dispatch", `{}`, "change a", true},
+		"pull request compares with its own base": {"pull_request", `{"pull_request": {"head": {"sha": "HEAD"}, "labels": [{"name": "bug"}]}}`, "change a", false},
+		"label":                   {"pull_request", `{"pull_request": {"head": {"sha": "HEAD"}, "labels": [{"name": "full-tests"}]}}`, "change a", true},
+		"commit trailer":          {"pull_request", `{"pull_request": {"head": {"sha": "HEAD"}}}`, "change a\n\nFull-Tests: true\r", true},
+		"merge of another commit": {"pull_request", `{"pull_request": {"head": {"sha": "0000"}}}`, "change a", true},
+		"unreadable event":        {"pull_request", `{`, "change a", true},
+		"push to main":            {"push", `{}`, "change a", true},
+		"merge queue":             {"merge_group", `{}`, "change a", true},
+		"manual run":              {"workflow_dispatch", `{}`, "change a", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := pullRequest(t, tc.message)
-			event(t, tc.event, tc.payload)
+			out, err := exec.CommandContext(t.Context(), "git", "-C", root, "rev-parse", "topic").Output()
+			require.NoError(t, err)
+			writeEvent(t, tc.event, strings.ReplaceAll(tc.payload, "HEAD", strings.TrimSpace(string(out))))
 			s, err := loadSelector(root, ".github/affected-tests.json")
 			require.NoError(t, err)
 
@@ -96,7 +98,7 @@ func TestChooseRunsEverythingWithoutAMergeCommit(t *testing.T) {
 	root := pullRequest(t, "change a")
 	cmd := exec.CommandContext(t.Context(), "git", "-C", root, "checkout", "-q", "topic")
 	require.NoError(t, cmd.Run())
-	event(t, "pull_request", `{}`)
+	writeEvent(t, "pull_request", `{}`)
 	s, err := loadSelector(root, ".github/affected-tests.json")
 	require.NoError(t, err)
 	assert.True(t, choose(t.Context(), s, root, "").All)
@@ -124,6 +126,17 @@ func TestCustomConfigurationChangeRunsEverything(t *testing.T) {
 	assert.True(t, s.Select([]string{"a/custom.json"}).All)
 }
 
+func TestOutputsFailWhenWindowsCannotPassThem(t *testing.T) {
+	plan := affected.Plan{Variants: map[string]affected.VariantPlan{"linux": {Selected: []affected.Package{{Path: "m/a"}}}}}
+	text, err := outputs(plan)
+	require.NoError(t, err)
+	assert.Equal(t, "packages={\"linux\":[\"m/a\"]}\n", text)
+
+	plan.Variants["linux"].Selected[0].Path = strings.Repeat("a", maxOutput)
+	_, err = outputs(plan)
+	assert.Error(t, err)
+}
+
 func TestCheckSavesARecord(t *testing.T) {
 	dir := t.TempDir()
 	report, file := filepath.Join(dir, "report.json"), filepath.Join(dir, "record.json")
@@ -137,13 +150,13 @@ func TestCheckSavesARecord(t *testing.T) {
 	t.Setenv("GITHUB_RUN_ATTEMPT", "2")
 	t.Setenv("GITHUB_SHA", "abc")
 	require.NoError(t, runCheck(t.Context(), []string{
-		"--variant", "linux", "--skipped", `{"linux": ["m/b"]}`, "--reports", report, "--suite", "unit", "--record", file,
+		"--variant", "linux", "--packages", `{"linux": ["m/a"]}`, "--reports", report, "--suite", "unit", "--record", file,
 	}))
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"version": 1, "run": "7", "attempt": "2", "commit": "abc", "variant": "linux", "suite": "unit",
 		"selected_seconds": 90, "skipped_seconds": 30, "failed": ["m/a.TestA", "m/b.TestB"], "missed": ["m/b.TestB"],
-		"skipped_packages": ["m/b"]}`, string(data))
+		"selected_packages": ["m/a"]}`, string(data))
 }
 
 func TestChooseRunsEverythingForAModuleInASubfolder(t *testing.T) {
@@ -152,23 +165,4 @@ func TestChooseRunsEverythingForAModuleInASubfolder(t *testing.T) {
 	s, err := loadSelector(filepath.Join(root, "a"), "../.github/affected-tests.json")
 	require.NoError(t, err)
 	assert.True(t, choose(t.Context(), s, filepath.Join(root, "a"), "HEAD^1").All)
-}
-
-func TestReportOnlyNeverLetsCallersSkip(t *testing.T) {
-	plan := affected.Plan{Variants: map[string]affected.VariantPlan{"linux": {
-		Selected: []affected.Package{{Path: "m/a", Why: "changed"}}, Skipped: []string{"m/b"},
-	}}}
-	for _, reportOnly := range []bool{true, false} {
-		text, err := outputs(plan, reportOnly)
-		require.NoError(t, err)
-		values := map[string]string{}
-		for line := range strings.Lines(text) {
-			k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
-			values[k] = v
-		}
-		assert.Equal(t, reportOnly, values["all"] == "true")
-		var skipped map[string][]string
-		require.NoError(t, json.Unmarshal([]byte(values["skipped"]), &skipped))
-		assert.Equal(t, map[string][]string{"linux": {"m/b"}}, skipped)
-	}
 }

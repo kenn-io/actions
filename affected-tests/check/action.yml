@@ -5,8 +5,8 @@ description: >-
   have saved. Needs Go on the PATH.
 
 inputs:
-  skipped:
-    description: The skipped output of affected-tests.
+  packages:
+    description: The packages output of affected-tests.
     required: true
   variant:
     description: The configured variant these tests ran as.
@@ -18,7 +18,7 @@ inputs:
   suite:
     description: >-
       Name for this test job, unique within the workflow run. When set, the
-      comparison is saved as an artifact that affected-tests gather can total.
+      comparison is saved as an artifact.
     default: ""
 
 runs:
@@ -28,7 +28,7 @@ runs:
       id: compare
       shell: bash
       env:
-        SKIPPED: ${{ inputs.skipped }}
+        PACKAGES: ${{ inputs.packages }}
         VARIANT: ${{ inputs.variant }}
         REPORTS: ${{ inputs.reports }}
         SUITE: ${{ inputs.suite }}
@@ -43,7 +43,7 @@ runs:
       run: |
         cd "$TOOL"
         rm -f "$RECORD"
-        go run . check --variant "$VARIANT" --skipped "$SKIPPED" --reports "$REPORTS" --dir "$DIR" --suite "$SUITE" --record "$RECORD"
+        go run . check --variant "$VARIANT" --packages "$PACKAGES" --reports "$REPORTS" --dir "$DIR" --suite "$SUITE" --record "$RECORD"
         if [ -n "$SUITE" ] && [ -f "$RECORD" ]; then echo "save=true" >> "$GITHUB_OUTPUT"; fi
     # The lockfile of each repository that calls this action pins this tag;
     # this repository's own lockfile does not cover it.

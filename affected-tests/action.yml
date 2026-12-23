@@ -1,43 +1,23 @@
 name: Affected tests
 description: >-
   Pick the Go packages whose tests a pull request can affect, and explain the
-  choice. Anything it cannot reason about runs every test.
+  choice. It only reports: it cannot skip a test.
 
 inputs:
-  mode:
-    description: >-
-      report runs every test and logs what selection would skip. select lets
-      callers skip.
-    default: report
   config:
     description: Configuration file, relative to the checkout.
     default: .github/affected-tests.json
 
 outputs:
-  all:
-    description: >-
-      Whether every test must run. Always true in report mode and outside pull
-      requests. Empty if this action failed, so test for 'false' before skipping.
-    value: ${{ steps.select.outputs.all }}
   packages:
-    description: JSON object from variant name to the import paths to test.
+    description: >-
+      JSON object from variant name to the import paths selection would test.
+      Pass it to affected-tests/check. Empty if this action failed.
     value: ${{ steps.select.outputs.packages }}
-  skipped:
-    description: JSON object from variant name to the import paths selection skips.
-    value: ${{ steps.select.outputs.skipped }}
 
 runs:
   using: composite
   steps:
-    - name: Check mode
-      shell: bash
-      env:
-        MODE: ${{ inputs.mode }}
-      run: |
-        case "$MODE" in
-          report|select) ;;
-          *) echo "::error::mode must be report or select, not $MODE"; exit 1 ;;
-        esac
     # The lockfile of each repository that calls this action pins this tag;
     # this repository's own lockfile does not cover it.
     - name: Set up Go for the selector
@@ -52,8 +32,7 @@ runs:
       env:
         ROOT: ${{ github.workspace }}
         CONFIG: ${{ inputs.config }}
-        REPORT_ONLY: ${{ inputs.mode == 'report' }}
         # The caller's build flags and workspace do not apply to this tool.
         GOFLAGS: ""
         GOWORK: "off"
-      run: go run . select --root "$ROOT" --config "$CONFIG" --report-only="$REPORT_ONLY"
+      run: go run . select --root "$ROOT" --config "$CONFIG"

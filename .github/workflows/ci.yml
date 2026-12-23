@@ -257,34 +257,24 @@ jobs:
         id: affected
         with:
           config: .github/fixture.json
-      # This repository's own changes match no fixture package, so both modes
-      # must run everything.
-      - uses: $/affected-tests
-        id: select
-        with:
-          config: .github/fixture.json
-          mode: select
       - uses: $/affected-tests
         id: broken
         continue-on-error: true
         with:
           config: .github/missing.json
-          mode: select
+      # This repository's own changes match no fixture package, so the choice is
+      # to run everything.
       - name: Check outputs
         env:
-          ALL: ${{ steps.affected.outputs.all }}
-          SELECT_ALL: ${{ steps.select.outputs.all }}
-          PACKAGES: ${{ steps.select.outputs.packages }}
-          BROKEN: ${{ steps.broken.outcome }}/${{ steps.broken.outputs.all }}
+          PACKAGES: ${{ steps.affected.outputs.packages }}
+          BROKEN: ${{ steps.broken.outcome }}/${{ steps.broken.outputs.packages }}
         run: |
-          test "$ALL" = true
-          test "$SELECT_ALL" = true
           test "$PACKAGES" = '{"linux":["example.com/fixture/a"]}'
           test "$BROKEN" = failure/
       - uses: $/affected-tests/check
         with:
           variant: linux
-          skipped: '{"linux":["example.com/fixture/a"]}'
+          packages: '{"linux":[]}'
           reports: ${{ runner.temp }}/report.json
           suite: fixture-${{ matrix.os }}
 

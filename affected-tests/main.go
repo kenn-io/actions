@@ -22,8 +22,8 @@ import (
 )
 
 const usage = `usage:
-  affected-tests select [--root DIR] [--config FILE] [--base REV] [--report-only]
-  affected-tests check --variant NAME --skipped JSON --reports GLOBS [--dir DIR] [--suite NAME --record FILE]`
+  affected-tests select [--root DIR] [--config FILE] [--base REV]
+  affected-tests check --variant NAME --packages JSON --reports GLOBS [--dir DIR] [--suite NAME --record FILE]`
 
 // fullLabel on a pull request, or fullTrailer in its last commit message,
 // runs every test.
@@ -76,7 +76,6 @@ func runSelect(ctx context.Context, args []string) error {
 	root := flags.String("root", ".", "Module root of the checkout under test")
 	config := flags.String("config", ".github/affected-tests.json", "Configuration file, relative to the root")
 	base := flags.String("base", "", "Revision to compare with HEAD; by default the first parent of a pull request's merge commit")
-	reportOnly := flags.Bool("report-only", false, "Run everything and only report the choice")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -85,16 +84,16 @@ func runSelect(ctx context.Context, args []string) error {
 		return err
 	}
 	plan := choose(ctx, selector, *root, *base)
-	report(os.Stdout, plan, *reportOnly)
+	report(os.Stdout, plan)
 	if name := os.Getenv("GITHUB_STEP_SUMMARY"); name != "" {
 		var summary bytes.Buffer
-		summarize(&summary, plan, *reportOnly)
+		summarize(&summary, plan)
 		if err := appendFile(name, summary.String()); err != nil {
 			return err
 		}
 	}
 	if name := os.Getenv("GITHUB_OUTPUT"); name != "" {
-		outputs, err := outputs(plan, *reportOnly)
+		outputs, err := outputs(plan)
 		if err != nil {
 			return err
 		}
@@ -115,7 +114,7 @@ type record struct {
 	SkippedSeconds  float64  `json:"skipped_seconds"`
 	Failed          []string `json:"failed"`
 	Missed          []string `json:"missed"`
-	SkippedPackages []string `json:"skipped_packages"`
+	Selected        []string `json:"selected_packages"`
 }
 
 func writeRecord(name string, r record) error {
@@ -135,21 +134,30 @@ func choose(ctx context.Context, s *affected.Selector, root, base string) affect
 		if event := os.Getenv("GITHUB_EVENT_NAME"); event != "pull_request" {
 			return s.Full(fmt.Sprintf("event %q always runs every test", event))
 		}
-		labeled, err := hasFullLabel(os.Getenv("GITHUB_EVENT_PATH"))
+		event, err := readEvent(os.Getenv("GITHUB_EVENT_PATH"))
 		if err != nil {
 			return s.Full(err.Error())
 		}
-		if labeled {
-			return s.Full("the pull request has the " + fullLabel + " label")
+		for _, label := range event.PullRequest.Labels {
+			if label.Name == fullLabel {
+				return s.Full("the pull request has the " + fullLabel + " label")
+			}
 		}
 		// GitHub checks out a merge of the pull request into its base, so the
-		// first parent is exactly the base this run is tested against.
+		// first parent is exactly the base this run is tested against. A checkout
+		// of the pull request's own branch can also be a merge, but not that one.
+		head, err := git(ctx, root, "rev-parse", "HEAD^2")
+		if err != nil || strings.TrimSpace(head) != event.PullRequest.Head.SHA {
+			return s.Full("HEAD is not GitHub's merge of this pull request with both parents fetched")
+		}
 		message, err := git(ctx, root, "log", "-1", "--format=%B", "HEAD^2")
 		if err != nil {
-			return s.Full("HEAD is not a pull request merge commit with both parents fetched: " + err.Error())
+			return s.Full(err.Error())
 		}
-		if slices.Contains(strings.Split(message, "\n"), fullTrailer) {
-			return s.Full("the last commit says " + fullTrailer)
+		for line := range strings.Lines(message) {
+			if strings.TrimSpace(line) == fullTrailer {
+				return s.Full("the last commit says " + fullTrailer)
+			}
 		}
 		base = "HEAD^1"
 	}
@@ -164,25 +172,27 @@ func choose(ctx context.Context, s *affected.Selector, root, base string) affect
 	return s.Select(strings.FieldsFunc(out, func(r rune) bool { return r == 0 }))
 }
 
-func hasFullLabel(eventPath string) (bool, error) {
-	data, err := os.ReadFile(eventPath)
+type event struct {
+	PullRequest struct {
+		Head struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+		Labels []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+	} `json:"pull_request"`
+}
+
+func readEvent(name string) (event, error) {
+	data, err := os.ReadFile(name)
 	if err != nil {
-		return false, fmt.Errorf("read the pull request event: %w", err)
+		return event{}, fmt.Errorf("read the pull request event: %w", err)
 	}
-	var event struct {
-		PullRequest struct {
-			Labels []struct{ Name string } `json:"labels"`
-		} `json:"pull_request"`
+	var e event
+	if err := json.Unmarshal(data, &e); err != nil {
+		return event{}, fmt.Errorf("parse the pull request event: %w", err)
 	}
-	if err := json.Unmarshal(data, &event); err != nil {
-		return false, fmt.Errorf("parse the pull request event: %w", err)
-	}
-	for _, label := range event.PullRequest.Labels {
-		if label.Name == fullLabel {
-			return true, nil
-		}
-	}
-	return false, nil
+	return e, nil
 }
 
 func git(ctx context.Context, root string, args ...string) (string, error) {
@@ -196,15 +206,12 @@ func git(ctx context.Context, root string, args ...string) (string, error) {
 	return string(out), nil
 }
 
-func headline(plan affected.Plan, reportOnly bool) string {
-	text := "Running only the tests this change can affect."
+func headline(plan affected.Plan) string {
+	choice := "only the tests this change can affect"
 	if plan.All {
-		text = "Running every test."
+		choice = "every test"
 	}
-	if reportOnly {
-		text = "Report only, so every test still runs. Selection would choose: " + strings.ToLower(text[:1]) + text[1:]
-	}
-	return text
+	return "Report only: every test still runs. Selection would run " + choice + "."
 }
 
 func variants(plan affected.Plan) []string {
@@ -216,8 +223,8 @@ func variants(plan affected.Plan) []string {
 	return names
 }
 
-func report(w io.Writer, plan affected.Plan, reportOnly bool) {
-	fmt.Fprintln(w, headline(plan, reportOnly))
+func report(w io.Writer, plan affected.Plan) {
+	fmt.Fprintln(w, headline(plan))
 	for _, r := range plan.Reasons {
 		fmt.Fprintln(w, "  because", r)
 	}
@@ -246,8 +253,8 @@ func report(w io.Writer, plan affected.Plan, reportOnly bool) {
 	}
 }
 
-func summarize(w io.Writer, plan affected.Plan, reportOnly bool) {
-	fmt.Fprintf(w, "### Affected tests\n\n%s\n\n", headline(plan, reportOnly))
+func summarize(w io.Writer, plan affected.Plan) {
+	fmt.Fprintf(w, "### Affected tests\n\n%s\n\n", headline(plan))
 	for i, r := range plan.Reasons {
 		if i == 10 {
 			fmt.Fprintf(w, "- and %d more\n", len(plan.Reasons)-i)
@@ -261,24 +268,26 @@ func summarize(w io.Writer, plan affected.Plan, reportOnly bool) {
 	}
 }
 
-func outputs(plan affected.Plan, reportOnly bool) (string, error) {
-	selected, skipped := map[string][]string{}, map[string][]string{}
+// maxOutput leaves room for the rest of a Windows command line, which holds at
+// most 32,767 characters.
+const maxOutput = 30_000
+
+func outputs(plan affected.Plan) (string, error) {
+	selected := map[string][]string{}
 	for name, v := range plan.Variants {
 		selected[name] = []string{}
 		for _, p := range v.Selected {
 			selected[name] = append(selected[name], p.Path)
 		}
-		skipped[name] = v.Skipped
 	}
 	packages, err := json.Marshal(selected)
 	if err != nil {
 		return "", err
 	}
-	rest, err := json.Marshal(skipped)
-	if err != nil {
-		return "", err
+	if len(packages) > maxOutput {
+		return "", fmt.Errorf("the choice takes %d bytes, more than Windows can pass to the check action", len(packages))
 	}
-	return fmt.Sprintf("all=%t\npackages=%s\nskipped=%s\n", plan.All || reportOnly, packages, rest), nil
+	return fmt.Sprintf("packages=%s\n", packages), nil
 }
 
 func appendFile(name, text string) error {
@@ -293,7 +302,7 @@ func appendFile(name, text string) error {
 func runCheck(_ context.Context, args []string) error {
 	flags := pflag.NewFlagSet("check", pflag.ContinueOnError)
 	variant := flags.String("variant", "", "Build configuration the reports came from")
-	skipped := flags.String("skipped", "", "The skipped output of select")
+	packages := flags.String("packages", "", "The packages output of select")
 	reports := flags.String("reports", "", "go test -json files, one glob per line")
 	dir := flags.String("dir", ".", "Directory that relative report globs start from")
 	suite := flags.String("suite", "", "Name of this test job in the record")
@@ -302,12 +311,12 @@ func runCheck(_ context.Context, args []string) error {
 		return err
 	}
 	var all map[string][]string
-	if err := json.Unmarshal([]byte(*skipped), &all); err != nil {
-		return fmt.Errorf("parse --skipped: %w", err)
+	if err := json.Unmarshal([]byte(*packages), &all); err != nil {
+		return fmt.Errorf("parse --packages: %w", err)
 	}
 	list, ok := all[*variant]
 	if !ok {
-		return fmt.Errorf("no variant %q in --skipped", *variant)
+		return fmt.Errorf("no variant %q in --packages", *variant)
 	}
 	files, err := expandReports(*dir, *reports)
 	if err != nil {
@@ -323,7 +332,7 @@ func runCheck(_ context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		o, err := affected.Check(affected.VariantPlan{Skipped: list}, f)
+		o, err := affected.Check(list, f)
 		if err = errors.Join(err, f.Close()); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -333,7 +342,7 @@ func runCheck(_ context.Context, args []string) error {
 		total.Skipped += o.Skipped
 	}
 	var text strings.Builder
-	fmt.Fprintf(&text, "Affected tests, %s: selected packages took %s and skippable packages took %s of test time.\n",
+	fmt.Fprintf(&text, "Affected tests, %s: selection would have run %s and skipped %s of test time.\n",
 		*variant, total.Selected.Round(1e9), total.Skipped.Round(1e9))
 	for _, m := range total.Missed {
 		fmt.Printf("::warning title=Selection would have missed a failure::%s\n", m)
@@ -342,7 +351,7 @@ func runCheck(_ context.Context, args []string) error {
 	fmt.Print(text.String())
 	if *recordFile != "" {
 		if err := writeRecord(*recordFile, record{
-			Variant: *variant, Suite: *suite, SkippedPackages: list,
+			Variant: *variant, Suite: *suite, Selected: list,
 			SelectedSeconds: total.Selected.Seconds(), SkippedSeconds: total.Skipped.Seconds(),
 			Failed: total.Failed, Missed: total.Missed,
 		}); err != nil {
