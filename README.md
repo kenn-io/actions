@@ -14,11 +14,10 @@
 
 **Shared GitHub Actions for kenn-io repositories.**
 
-Each action handles one CI task that several kenn-io repositories need, such as
-finding the tests a pull request can affect or checking documented commands
-against the latest release. Every action has its own folder and README. The
-repository also holds the Renovate preset that makes third-party releases wait
-7 days before an update opens.
+Each action handles one CI task, such as finding the tests a pull request can
+affect or checking documented commands against the latest release. Every action
+has its own folder and README. The repository also holds the Renovate preset
+that makes third-party releases wait 7 days before an update opens.
 
 ## What you can do
 
@@ -27,7 +26,7 @@ repository also holds the Renovate preset that makes third-party releases wait
   every test still runs.
 - **Run only the jobs a change needs.** [`changes`](changes/README.md) runs jobs
   for changed path groups, with full coverage for unknown paths.
-- **Catch flashes of unstyled text.** [`first-paint`](first-paint/README.md)
+- **Catch flashes of unstyled pages and fallback fonts.** [`first-paint`](first-paint/README.md)
   fails when a page can paint before its stylesheets or fonts are in place.
 - **Keep documented commands correct.** [`release-commands`](release-commands/README.md)
   checks documented commands and flags against the latest release.
@@ -43,7 +42,7 @@ repository also holds the Renovate preset that makes third-party releases wait
 ## Use an action
 
 Reference each action at `@main`, for example `kenn-io/actions/changes@main`.
-Its README has a workflow example. The calling repository's
+Each action's README has a workflow example. The calling repository's
 `.github/workflows/actions.lock` pins it to a commit; run `gh actions-lock` to
 move that pin to the current `main`.
 
