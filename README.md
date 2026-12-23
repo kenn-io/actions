@@ -31,21 +31,24 @@ The preset does the following:
 
 - Sets `minimumReleaseAge` to 7 days with `internalChecksFilter: "strict"`, so
   Renovate creates no branch until a release has aged.
+- Counts a passed release-age check as success (`internalChecksAsSuccess`), so a
+  repository with `prCreation: "not-pending"` gets a pull request for a branch
+  that has no CI. Renovate ignores its own checks by default, and such a branch
+  stayed pending forever. A release-age check that has not passed still counts
+  as pending.
 - Requires a release timestamp. Renovate holds a release whose registry gives no
   publish date, such as a Microsoft Container Registry image, until someone
   updates it by hand.
 - Exempts kenn-io releases (`kenn-io/*` actions and tools, `go.kenn.io/*` and
   `github.com/kenn-io/*` modules, `@kenn-io/*` packages, and
   `ghcr.io/kenn-io/*` images) from the wait and from the repository's schedule.
-- Opens every pull request in the run that creates its branch, whatever
-  `prCreation` the repository sets. With `prCreation: "not-pending"`, Renovate
-  never opened third-party pull requests. It does not count its own release-age
-  check, so a branch without CI looked pending, and that check also turned off
-  the 25-hour fallback.
-- Bypasses the concurrent PR and branch limits for kenn-io updates. Keep them in
-  a separate group. Their PRs and branches still count toward the shared limits
-  for other groups. When a group includes a kenn-io update, its whole branch
-  bypasses both limits, including its other updates.
+- Opens kenn-io-only pull requests when Renovate creates their update branches
+  and bypasses the concurrent PR and branch limits for those updates. A mixed
+  group can inherit PR-opening timing from a third-party package, often the
+  alphabetically first. Keep kenn-io updates in a separate group. Their PRs
+  and branches still count toward the shared limits for other groups. When a
+  group includes a kenn-io update, its whole branch bypasses both limits,
+  including its other updates.
 - Exempts security fixes from the wait and the schedule.
 - Lets a lock file refresh (`lockFileMaintenance`) for npm, pnpm, Yarn, or Bun
   open without a release timestamp. A refresh has no timestamp of its own, so
