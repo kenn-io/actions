@@ -17,8 +17,8 @@ type Outcome struct {
 	Failed []string
 	// Missed are the failed ones in packages the plan would have skipped.
 	Missed []string
-	// Incomplete are packages whose report stops before their result, so
-	// nothing is known about the rest of their tests.
+	// Incomplete are packages whose report stops before their result, or a note
+	// that a report names none, so nothing is known about the rest.
 	Incomplete []string
 	// Selected and Skipped are summed package test times.
 	Selected, Skipped time.Duration
@@ -41,6 +41,7 @@ func Check(selected []string, events io.Reader) (Outcome, error) {
 	// cut a test off. It stands: no rerun can clear it.
 	broken, incomplete := map[string]bool{}, map[string]bool{}
 	var out Outcome
+	seen := false
 	scan := bufio.NewScanner(events)
 	scan.Buffer(nil, 64<<20)
 	for scan.Scan() {
@@ -57,6 +58,7 @@ func Check(selected []string, events io.Reader) (Outcome, error) {
 		if e.Package == "" {
 			continue // Build output names no package.
 		}
+		seen = true
 		run := runs[e.Package]
 		if e.Action == "start" && run != nil {
 			incomplete[e.Package] = true
@@ -106,6 +108,10 @@ func Check(selected []string, events io.Reader) (Outcome, error) {
 		incomplete[pkg] = true
 	}
 	out.Incomplete = slices.Sorted(maps.Keys(incomplete))
+	if !seen {
+		// gotestsum creates its report before the tests start.
+		out.Incomplete = []string{"empty test report"}
+	}
 	fail := func(pkg, name string) {
 		out.Failed = append(out.Failed, name)
 		if !slices.Contains(selected, pkg) {

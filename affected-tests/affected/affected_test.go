@@ -288,6 +288,9 @@ func TestCheck(t *testing.T) {
 {"Action":"pass","Package":"m/skipped","Test":"TestFlaky"}
 {"Action":"fail","Package":"m/skipped"}
 `, Outcome{Failed: []string{"m/skipped.TestFlaky"}, Missed: []string{"m/skipped.TestFlaky"}}},
+		"empty report": {"\n", Outcome{Incomplete: []string{"empty test report"}}},
+		"report with only build output": {`{"ImportPath":"m/skipped","Action":"build-output","Output":"broken"}
+`, Outcome{Incomplete: []string{"empty test report"}}},
 		"report stops early": {`{"Action":"start","Package":"m/skipped"}
 {"Action":"run","Package":"m/skipped","Test":"TestA"}
 `, Outcome{Incomplete: []string{"m/skipped"}}},
