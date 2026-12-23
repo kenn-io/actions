@@ -1,17 +1,49 @@
-# kenn-io actions
+<h1 align="center">kenn-io actions</h1>
 
-Shared GitHub Actions for kenn-io repositories.
+<p align="center">
+  <a href="affected-tests/go.mod"><img src="https://img.shields.io/github/go-mod/go-version/kenn-io/actions?filename=affected-tests%2Fgo.mod" alt="Go version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
+  <a href="https://discord.gg/fDnmxB8Wkq"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
+</p>
 
-| Action | Purpose |
-| --- | --- |
-| [`affected-tests`](affected-tests/README.md) | Picks the Go packages whose tests a pull request can affect. |
-| [`changes`](changes/README.md) | Runs jobs for changed path groups, with full coverage for unknown paths. |
-| [`first-paint`](first-paint/README.md) | Fails when a page can paint before its stylesheets or fonts are in place. |
-| [`release-commands`](release-commands/README.md) | Checks documented commands and flags against the latest release. |
-| [`test-report`](test-report/README.md) | Saves a test run's JSON report as an artifact named for its suite and job. |
-| [`sibling-pins`](sibling-pins/README.md) | Blocks a merge that pins a kenn-io sibling at a revision off that sibling's `main`. |
+<p align="center">
+  <a href="#what-you-can-do">Actions</a> ·
+  <a href="#use-an-action">Setup Guide</a> ·
+  <a href="#renovate-release-age-preset">Renovate Preset</a>
+</p>
 
-Reference each action at `@main`. The calling repository's
+**Shared GitHub Actions for kenn-io repositories.**
+
+Each action handles one CI task that several kenn-io repositories need, such as
+finding the tests a pull request can affect or checking documented commands
+against the latest release. Every action has its own folder and README. The
+repository also holds the Renovate preset that makes third-party releases wait
+7 days before an update opens.
+
+## What you can do
+
+- **See which tests a change can affect.** [`affected-tests`](affected-tests/README.md)
+  picks the Go packages whose tests a pull request can affect. It only reports;
+  every test still runs.
+- **Run only the jobs a change needs.** [`changes`](changes/README.md) runs jobs
+  for changed path groups, with full coverage for unknown paths.
+- **Catch flashes of unstyled text.** [`first-paint`](first-paint/README.md)
+  fails when a page can paint before its stylesheets or fonts are in place.
+- **Keep documented commands correct.** [`release-commands`](release-commands/README.md)
+  checks documented commands and flags against the latest release.
+- **Keep every test report.** [`test-report`](test-report/README.md) saves a test
+  run's JSON report as an artifact named for its suite and job.
+- **Block pins to unmerged work.** [`sibling-pins`](sibling-pins/README.md)
+  blocks a merge that pins a kenn-io sibling at a revision off that sibling's
+  `main`.
+- **Let new releases age first.** Extend the
+  [Renovate preset](#renovate-release-age-preset) to hold third-party updates
+  for 7 days. Security fixes and kenn-io releases skip the wait.
+
+## Use an action
+
+Reference each action at `@main`, for example `kenn-io/actions/changes@main`.
+Its README has a workflow example. The calling repository's
 `.github/workflows/actions.lock` pins it to a commit; run `gh actions-lock` to
 move that pin to the current `main`.
 
