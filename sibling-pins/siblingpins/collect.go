@@ -60,8 +60,11 @@ var (
 	//   git+ssh://git@github.com/kenn-io/app-ui.git#<ref>
 	//   github:kenn-io/kit-ui#<ref>
 	gitPin = regexp.MustCompile(`(?:github\.com[/:]|github:)` + Owner + `/([A-Za-z0-9._-]+?)(?:\.git)?/?#([^"'\s,]+)`)
-	// go run and go install name a tool as PACKAGE@VERSION.
-	goRunPin = regexp.MustCompile(`go\.kenn\.io/([A-Za-z0-9._-]+)[A-Za-z0-9._/-]*@([^\s"'` + "`" + `]+)`)
+	// go run and go install name a tool as PACKAGE@VERSION. Stop VERSION at
+	// whitespace, quotes, and Make or shell delimiters outside $(VAR)/${VAR}
+	// references so pins inside $(call ...) or shell lists do not swallow
+	// trailing arguments.
+	goRunPin = regexp.MustCompile(`go\.kenn\.io/([A-Za-z0-9._-]+)[A-Za-z0-9._/-]*@((?:\$\([A-Za-z0-9_]+\)|\$\{[A-Za-z0-9_]+\}|[^\s"'` + "`" + `,);}|&<>])+)`)
 	// A step or job that uses a kenn-io action or reusable workflow. Only a
 	// uses: key at the start of a line counts, not the same text in a script.
 	actionUse = regexp.MustCompile(`(?m)^[ \t]*(?:-[ \t]+)?uses:[ \t]*["']?` + Owner + `/([A-Za-z0-9._-]+)(?:/[A-Za-z0-9._/-]*)?@([^\s"'#]+)`)

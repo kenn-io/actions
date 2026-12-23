@@ -201,6 +201,15 @@ KIT_VERSION ?= $(shell go list -m -f '{{.Version}}' go.kenn.io/kit)
 KENNLINT = go run go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)
 `)},
 		},
+		"Makefile unknown variable inside call expression": {
+			"Makefile": {Data: []byte("check:\n\t$(call go_run_pinned,go.kenn.io/kit/cmd/tool@$(UNKNOWN_VERSION),tool,-flag=false)\n")},
+		},
+		"Makefile unrecognized shell suffix inside call expression": {
+			"Makefile": {Data: []byte("check:\n\t$(call go_run_pinned,go.kenn.io/kit/cmd/tool@v0.65.0$(shell echo -dirty),tool)\n")},
+		},
+		"Makefile mismatched variable delimiter inside call expression": {
+			"Makefile": {Data: []byte("VER := v0.65.0\ncheck:\n\t${call go_run_pinned,tool,go.kenn.io/kit/cmd/tool@$(VER}}\n")},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Collect(files)
@@ -355,6 +364,94 @@ KENNLINT := go run $(KIT_MODULE)/cmd/kennlint@$(KIT_VERSION)
 			Ref:    "0123456789ab",
 			Source: "Makefile: go.kenn.io/kit/cmd/kennlint@$(KIT_VERSION)",
 		}}, pins)
+	})
+}
+
+func TestCollectStopsMakefilePinAtMakeAndShellDelimiters(t *testing.T) {
+	t.Run("pinned package variable expanded inside call expressions", func(t *testing.T) {
+		files := fstest.MapFS{
+			"Makefile": {Data: []byte(`TOOL_PKG := go.kenn.io/kit/cmd/tool@0123456789abcdef0123456789abcdef01234567
+
+check:
+	$(call go_run_pinned,$(TOOL_PKG),tool,-flag=false ./...)
+	$(call go_run_pinned,tool,$(TOOL_PKG))
+	${call go_run_pinned,tool,${TOOL_PKG}}
+`)},
+		}
+		pins, err := Collect(files)
+		require.NoError(t, err)
+		require.Equal(t, []Pin{{
+			File:   "Makefile",
+			Repo:   "kit",
+			Ref:    "0123456789abcdef0123456789abcdef01234567",
+			Source: "Makefile: go.kenn.io/kit/cmd/tool@0123456789abcdef0123456789abcdef01234567",
+		}}, pins)
+	})
+
+	t.Run("version variables preserved inside call expressions", func(t *testing.T) {
+		files := fstest.MapFS{
+			"go.mod":          {Data: []byte("module go.kenn.io/example\n\nrequire go.kenn.io/kit v0.65.0\n")},
+			".custom-gcl.yml": {Data: []byte("version: v2.15.0\nplugins:\n  - module: \"go.kenn.io/kit\"\n    version: \"v0.64.0\"\n")},
+			"Makefile": {Data: []byte(`KIT_MODULE := go.kenn.io/kit
+TOOL_VER := v0.66.0
+MOD_VER := $(shell go list -m -f '{{.Version}}' $(KIT_MODULE))
+GCL_VER := $(shell sed -n 's/^ *version: "\(v[^"]*\)"/\1/p' .custom-gcl.yml)
+
+check:
+	$(call go_run_pinned,go.kenn.io/kit/cmd/tool@$(TOOL_VER),tool,-flag=false)
+	$(call go_run_pinned,tool,go.kenn.io/kit/cmd/tool@$(TOOL_VER))
+	${call go_run_pinned,tool,go.kenn.io/kit/cmd/tool@${TOOL_VER}}
+	$(call go_run_pinned,$(KIT_MODULE)/cmd/tool@$(MOD_VER),tool,-flag=false)
+	$(call go_run_pinned,tool,go.kenn.io/kit/cmd/tool@$(GCL_VER))
+`)},
+		}
+		pins, err := Collect(files)
+		require.NoError(t, err)
+		var got [][3]string
+		for _, pin := range pins {
+			got = append(got, [3]string{pin.File, pin.Repo, pin.Ref})
+		}
+		require.ElementsMatch(t, [][3]string{
+			{"go.mod", "kit", "v0.65.0"},
+			{".custom-gcl.yml", "kit", "v0.64.0"},
+			{"Makefile", "kit", "v0.66.0"},
+			{"Makefile", "kit", "v0.66.0"},
+			{"Makefile", "kit", "v0.65.0"},
+			{"Makefile", "kit", "v0.64.0"},
+		}, got)
+	})
+
+	t.Run("shell delimiters and valid revision formats", func(t *testing.T) {
+		files := fstest.MapFS{
+			"Makefile": {Data: []byte(`check:
+	$(call run,go.kenn.io/kit/cmd/tool@v2.1.0+incompatible,arg)
+	$(call run,go.kenn.io/kit/cmd/tool@v0.25.1-0.20260915220235-532a5501741e,arg)
+	(go run go.kenn.io/kit/cmd/tool@release/v1.2)
+	go run go.kenn.io/kit/cmd/tool@v0.65.0; echo done
+	go run go.kenn.io/kit/cmd/tool@v0.65.1&&echo ok
+	go run go.kenn.io/kit/cmd/tool@v0.65.2|cat
+	go run go.kenn.io/kit/cmd/tool@v0.65.3>/dev/null
+	go run "go.kenn.io/kit/cmd/tool@v0.65.4"
+	go run 'go.kenn.io/kit/cmd/tool@v0.65.5'
+`)},
+		}
+		pins, err := Collect(files)
+		require.NoError(t, err)
+		var got [][3]string
+		for _, pin := range pins {
+			got = append(got, [3]string{pin.File, pin.Repo, pin.Ref})
+		}
+		require.ElementsMatch(t, [][3]string{
+			{"Makefile", "kit", "v2.1.0"},
+			{"Makefile", "kit", "532a5501741e"},
+			{"Makefile", "kit", "release/v1.2"},
+			{"Makefile", "kit", "v0.65.0"},
+			{"Makefile", "kit", "v0.65.1"},
+			{"Makefile", "kit", "v0.65.2"},
+			{"Makefile", "kit", "v0.65.3"},
+			{"Makefile", "kit", "v0.65.4"},
+			{"Makefile", "kit", "v0.65.5"},
+		}, got)
 	})
 }
 
