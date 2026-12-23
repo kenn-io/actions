@@ -107,5 +107,8 @@ The action cannot see these, so a mistake here can skip a test that should run:
 - **Build tags.** Give each variant exactly the tags its CI job uses. An import
   or embed behind a missing tag is invisible.
 - **Go programs that CI runs.** List them under `full`.
+- **Go version.** Files are chosen by the version rules of the Go release this
+  action uses. A file limited to an older release, such as `//go:build !go1.27`,
+  is invisible.
 - **Environment variables, network services, symlinked directories, and files
   git reads.** Nothing tracks these.

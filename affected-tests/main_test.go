@@ -112,9 +112,13 @@ func TestExpandReports(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o755))
 		require.NoError(t, os.WriteFile(name, nil, 0o600))
 	}
-	got, err := expandReports(dir, "out/**/*.json\n\n  missing/*.json\n"+other+"\n")
+	got, missing, err := expandReports(dir, "out/**/*.json\n\n  missing/*.json\n"+other+"\n")
 	require.NoError(t, err)
 	assert.ElementsMatch(t, names, got)
+	assert.Equal(t, []string{"no test report matches missing/*.json"}, missing)
+
+	_, _, err = expandReports(dir, "\n")
+	assert.Error(t, err)
 }
 
 func TestCustomConfigurationChangeRunsEverything(t *testing.T) {
@@ -166,7 +170,7 @@ func TestCheckSavesARecord(t *testing.T) {
 	}))
 	data, err = os.ReadFile(file)
 	require.NoError(t, err)
-	assert.Contains(t, string(data), `"incomplete":["no test report"]`)
+	assert.Contains(t, string(data), `"incomplete":["no test report matches none/*.json"]`)
 }
 
 func TestChooseRunsEverythingForAModuleInASubfolder(t *testing.T) {

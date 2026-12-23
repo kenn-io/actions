@@ -332,16 +332,13 @@ func runCheck(_ context.Context, args []string) error {
 	for i, d := range list {
 		list[i] = path.Join(module, d)
 	}
-	files, err := expandReports(*dir, *reports)
+	files, missing, err := expandReports(*dir, *reports)
 	if err != nil {
 		return err
 	}
-	var total affected.Outcome
-	if len(files) == 0 {
-		// A job that fails to compile its tests can end here. It must not look
-		// like a run without failures.
-		total.Incomplete = []string{"no test report"}
-	}
+	// A job that fails to compile its tests leaves no report. It must not look
+	// like a run without failures.
+	total := affected.Outcome{Incomplete: missing}
 	for _, name := range files {
 		f, err := os.Open(name)
 		if err != nil {
@@ -384,21 +381,29 @@ func runCheck(_ context.Context, args []string) error {
 	return nil
 }
 
-func expandReports(dir, globs string) ([]string, error) {
-	var files []string
+// expandReports returns the files that match the globs, and a note for each glob
+// that matches none.
+func expandReports(dir, globs string) (files, missing []string, err error) {
 	for line := range strings.Lines(globs) {
-		pattern := strings.TrimSpace(line)
-		if pattern == "" {
+		glob := strings.TrimSpace(line)
+		if glob == "" {
 			continue
 		}
+		pattern := glob
 		if !filepath.IsAbs(pattern) {
 			pattern = filepath.Join(dir, pattern)
 		}
 		matched, err := doublestar.FilepathGlob(pattern)
 		if err != nil {
-			return nil, fmt.Errorf("report pattern %q: %w", pattern, err)
+			return nil, nil, fmt.Errorf("report pattern %q: %w", pattern, err)
+		}
+		if len(matched) == 0 {
+			missing = append(missing, "no test report matches "+glob)
 		}
 		files = append(files, matched...)
 	}
-	return files, nil
+	if len(files) == 0 && len(missing) == 0 {
+		return nil, nil, errors.New("--reports names no file")
+	}
+	return files, missing, nil
 }
