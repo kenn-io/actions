@@ -38,6 +38,8 @@ runs:
         # The caller's build flags and workspace do not apply to this tool.
         GOFLAGS: ""
         GOWORK: "off"
+        # The caller may pin an older Go than this tool needs.
+        GOTOOLCHAIN: auto
       run: |
         cd "$TOOL"
         rm -f "$RECORD"

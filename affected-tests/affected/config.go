@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 
 	"github.com/bmatcuk/doublestar/v4"
 )
@@ -18,11 +19,12 @@ type Config struct {
 	Variants []Variant `json:"variants"`
 	// Full lists files that affect every test, beyond the built-in list.
 	Full []string `json:"full,omitempty"`
-	// Ignore lists files no Go test reads. It never hides Go files, and Embeds
-	// and Inputs still win.
+	// Ignore lists files no Go test reads. It never hides Go files, embedded
+	// files, testdata, or Inputs.
 	Ignore []string `json:"ignore,omitempty"`
-	// Inputs lists what a package's tests use without importing it, keyed by
-	// a glob over package directories.
+	// Inputs lists what a package uses without importing it, keyed by a glob
+	// over package directories. It counts like an import, so it also reaches
+	// everything that imports the package.
 	Inputs map[string]Input `json:"inputs,omitempty"`
 }
 
@@ -35,7 +37,7 @@ type Variant struct {
 	Cgo  bool     `json:"cgo,omitempty"`
 }
 
-// Input names files and packages a test reaches at run time.
+// Input names files and packages used at run time.
 type Input struct {
 	Files    []string `json:"files,omitempty"`
 	Packages []string `json:"packages,omitempty"`
@@ -54,12 +56,17 @@ func ParseConfig(data []byte) (Config, error) {
 	}
 	seen := map[string]bool{}
 	for i, v := range c.Variants {
-		if v.Name == "" || v.GOOS == "" || seen[v.Name] {
-			return Config{}, fmt.Errorf("variant %d needs a unique name and a goos", i+1)
+		if v.Name == "" || seen[v.Name] {
+			return Config{}, fmt.Errorf("variant %d needs a unique name", i+1)
 		}
 		seen[v.Name] = true
 		if v.Arch == "" {
-			c.Variants[i].Arch = "amd64"
+			v.Arch = "amd64"
+			c.Variants[i].Arch = v.Arch
+		}
+		// A misspelled system would quietly describe a build with fewer files.
+		if !slices.Contains([]string{"linux", "windows", "darwin"}, v.GOOS) || !slices.Contains([]string{"amd64", "arm64"}, v.Arch) {
+			return Config{}, fmt.Errorf("variant %s: unsupported build %s/%s", v.Name, v.GOOS, v.Arch)
 		}
 	}
 	globs := append(append([]string{}, c.Full...), c.Ignore...)
@@ -103,7 +110,7 @@ func embeds(dir, pattern, name string) bool {
 			return true
 		}
 	}
-	return full == "." || full == dir && pattern == "."
+	return full == "."
 }
 
 func exists(root fs.FS, name string) bool {

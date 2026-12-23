@@ -1,15 +1,12 @@
 package main
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -118,20 +115,6 @@ func TestExpandReports(t *testing.T) {
 	assert.ElementsMatch(t, names, got)
 }
 
-func TestAuditFailsWithoutLogs(t *testing.T) {
-	root := pullRequest(t, "change a")
-	args := []string{"--root", root, "--variant", "linux"}
-	require.ErrorContains(t, runAudit(t.Context(), append(args, t.TempDir())), "no logs")
-
-	logs := t.TempDir()
-	log := filepath.Join(logs, "a.1.tl")
-	require.NoError(t, os.WriteFile(log, []byte("# test log\nopen x.go\n"), 0o600))
-	require.NoError(t, runAudit(t.Context(), append(args, logs)))
-
-	require.NoError(t, os.WriteFile(log, []byte("# test log\nopen ../b/x.go\n"), 0o600))
-	assert.ErrorContains(t, runAudit(t.Context(), append(args, logs)), "1 packages read files")
-}
-
 func TestCustomConfigurationChangeRunsEverything(t *testing.T) {
 	root := pullRequest(t, "change a")
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a", "custom.json"),
@@ -141,51 +124,34 @@ func TestCustomConfigurationChangeRunsEverything(t *testing.T) {
 	assert.True(t, s.Select([]string{"a/custom.json"}).All)
 }
 
-func TestRecordsAddUp(t *testing.T) {
+func TestCheckSavesARecord(t *testing.T) {
 	dir := t.TempDir()
-	report := filepath.Join(dir, "report.json")
+	report, file := filepath.Join(dir, "report.json"), filepath.Join(dir, "record.json")
 	require.NoError(t, os.WriteFile(report, []byte(`{"Action":"fail","Package":"m/b","Test":"TestB"}
 {"Action":"fail","Package":"m/b","Elapsed":30}
 {"Action":"fail","Package":"m/a","Test":"TestA"}
 {"Action":"fail","Package":"m/a","Elapsed":90}
 `), 0o600))
 	t.Setenv("GITHUB_STEP_SUMMARY", "")
-	t.Setenv("GITHUB_RUN_ATTEMPT", "1")
-	cache := t.TempDir()
-	created := time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC)
-	for i, run := range []string{"7", "8"} {
-		t.Setenv("GITHUB_RUN_ID", run)
-		file := filepath.Join(dir, run+".json")
-		require.NoError(t, runCheck(t.Context(), []string{
-			"--variant", "linux", "--skipped", `{"linux": ["m/b"]}`, "--reports", report, "--suite", "unit", "--record", file,
-		}))
-		data, err := os.ReadFile(file)
-		require.NoError(t, err)
-		var archive bytes.Buffer
-		z := zip.NewWriter(&archive)
-		f, err := z.Create("record.json")
-		require.NoError(t, err)
-		_, err = f.Write(data)
-		require.NoError(t, err)
-		require.NoError(t, z.Close())
-		a := artifact{ID: int64(i), CreatedAt: created.AddDate(0, 0, i)}
-		require.NoError(t, os.WriteFile(filepath.Join(cache, cacheName(a)), archive.Bytes(), 0o600))
-	}
-	records, err := cachedRecords(cache, created)
+	t.Setenv("GITHUB_RUN_ID", "7")
+	t.Setenv("GITHUB_RUN_ATTEMPT", "2")
+	t.Setenv("GITHUB_SHA", "abc")
+	require.NoError(t, runCheck(t.Context(), []string{
+		"--variant", "linux", "--skipped", `{"linux": ["m/b"]}`, "--reports", report, "--suite", "unit", "--record", file,
+	}))
+	data, err := os.ReadFile(file)
 	require.NoError(t, err)
+	assert.JSONEq(t, `{"version": 1, "run": "7", "attempt": "2", "commit": "abc", "variant": "linux", "suite": "unit",
+		"selected_seconds": 90, "skipped_seconds": 30, "failed": ["m/a.TestA", "m/b.TestB"], "missed": ["m/b.TestB"],
+		"skipped_packages": ["m/b"]}`, string(data))
+}
 
-	var out strings.Builder
-	total(&out, records)
-	assert.Equal(t, `2 runs, 2 test jobs
-Selection would have run 75% of 4 minutes of test time
-4 failures, of which selection would have missed 1 different ones
-  m/b.TestB: run 7 attempt 1, unit; run 8 attempt 1, unit
-`, out.String())
-
-	records, err = cachedRecords(cache, created.AddDate(0, 0, 1))
+func TestChooseRunsEverythingForAModuleInASubfolder(t *testing.T) {
+	root := pullRequest(t, "change a")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a", "go.mod"), []byte("module example.com/a\n"), 0o600))
+	s, err := loadSelector(filepath.Join(root, "a"), "../.github/affected-tests.json")
 	require.NoError(t, err)
-	require.Len(t, records, 1)
-	assert.Equal(t, "8", records[0].Run)
+	assert.True(t, choose(t.Context(), s, filepath.Join(root, "a"), "HEAD^1").All)
 }
 
 func TestReportOnlyNeverLetsCallersSkip(t *testing.T) {

@@ -16,7 +16,7 @@ const testConfig = `{
     {"name": "linux", "goos": "linux", "tags": ["fancy"], "cgo": true},
     {"name": "windows", "goos": "windows", "cgo": true}
   ],
-  "ignore": ["docs/**", "*.md", "assets/**"],
+  "ignore": ["docs/**", "**/*.md", "assets/**"],
   "full": ["scripts/ci.sh"],
   "inputs": {
     "e2e": {"packages": ["cmd/app"]},
@@ -28,7 +28,7 @@ var module = map[string]string{
 	"go.mod":                       "module example.com/m\n\ngo 1.27\n",
 	"base/base.go":                 "package base\n",
 	"base/base_test.go":            "package base\n",
-	"base/testdata/in.txt":         "x",
+	"base/testdata/in.md":          "x",
 	"mid/mid.go":                   "package mid\n\nimport _ \"example.com/m/base\"\n",
 	"mid/mid_test.go":              "package mid\n",
 	"cmd/app/main.go":              "package main\n\nimport _ \"example.com/m/mid\"\n\nfunc main() {}\n",
@@ -58,6 +58,15 @@ var module = map[string]string{
 	"schema/schema.sql":            "x",
 	"web/app.ts":                   "x",
 	"base/testdata/sample/code.go": "package broken(\n",
+	"helper/testdata/seed.json":    "x",
+	"helper/testdata/fix/fix.go":   "package fix\n\nimport _ \"example.com/m/fixdep\"\n",
+	"fixdep/fixdep.go":             "package fixdep\n",
+	"uses/uses_test.go":            "package uses\n\nimport _ \"example.com/m/helper/testdata/fix\"\n",
+	"everything/all.go":            "package everything\n\nimport _ \"embed\"\n\n//go:embed all:.\nvar FS string\n",
+	"mixed/mixed.go":               "package mixed\n",
+	"mixed/mixed_test.go":          "package mixed\n",
+	"mixed/slow_test.go":           "//go:build slow\n\npackage mixed\n",
+	"mixed/run.sh":                 "x",
 }
 
 func newSelector(t *testing.T, config string) *Selector {
@@ -97,14 +106,16 @@ func TestSelect(t *testing.T) {
 		"no change":                             {nil, "", ""},
 		"source reaches importers and commands": {[]string{"base/base.go"}, "base e2e lint mid tagged", "base e2e lint mid"},
 		"test file stays in its package":        {[]string{"mid/mid_test.go"}, "lint mid", "lint mid"},
-		"testdata stays in its package":         {[]string{"base/testdata/in.txt"}, "base", "base"},
-		"Go file in testdata":                   {[]string{"base/testdata/sample/code.go"}, "base lint", "base lint"},
+		"testdata beats ignore":                 {[]string{"base/testdata/in.md"}, "base e2e mid tagged", "base e2e mid"},
+		"testdata of a shared test helper":      {[]string{"helper/testdata/seed.json"}, "user", "user"},
+		"Go file in testdata":                   {[]string{"base/testdata/sample/code.go"}, "base e2e lint mid tagged", "base e2e lint mid"},
+		"package in testdata":                   {[]string{"helper/testdata/fix/fix.go"}, "lint uses", "lint uses"},
+		"import of a package in testdata":       {[]string{"fixdep/fixdep.go"}, "lint uses", "lint uses"},
 		"helper imported only by tests":         {[]string{"helper/deep/deep.go"}, "lint user", "lint user"},
 		"embedded file":                         {[]string{"assets/page.html"}, "assets", "assets"},
 		"deleted file in an embedded directory": {[]string{"assets/dist/.gone"}, "assets", "assets"},
 		"source for another system":             {[]string{"win/win_windows.go"}, "lint", "lint win"},
-		"migration beside its package":          {[]string{"migrate/sql/0002_new.sql"}, "migrate", "migrate"},
-		"ignored":                               {[]string{"docs/guide.md", "README.md"}, "", ""},
+		"ignored":                               {[]string{"docs/guide.md", "README.md", "mid/notes.md"}, "", ""},
 		"declared input":                        {[]string{"schema/schema.sql"}, "lint", "lint"},
 		"removed package":                       {[]string{"unused/unused.go"}, "lint", "lint"},
 		"removed package still imported":        {[]string{"gone/gone.go"}, "left lint", "left lint"},
@@ -128,17 +139,31 @@ func TestSelectRunsEverythingWhenUnsure(t *testing.T) {
 	for _, file := range []string{
 		"go.mod", "go.sum", "tools/go.mod", "vendor/x/x.go", ".github/workflows/ci.yml", "mise.toml", "Makefile",
 		".github/affected-tests.json", "scripts/ci.sh", "web/app.ts", "Dockerfile",
-		"tools/deleted.txt", "scripts/new.sh", "mac/mac_darwin.go", "tools/testdata.json",
+		"tools/deleted.txt", "scripts/new.sh", "mac/mac_darwin.go", "tools/tool.go",
+		"mixed/run.sh", "mixed/slow_test.go", "migrate/sql/0002_new.sql",
 	} {
 		t.Run(file, func(t *testing.T) {
 			p := s.Select([]string{"docs/guide.md", file})
 			assert.True(t, p.All)
 			require.Len(t, p.Reasons, 1)
 			assert.Contains(t, p.Reasons[0], file)
-			assert.Equal(t, "assets base e2e left lint mid migrate tagged user", selected(p, "linux"))
+			assert.Equal(t, "assets base e2e left lint mid migrate mixed tagged user uses", selected(p, "linux"))
 			assert.Empty(t, p.Variants["linux"].Skipped)
 		})
 	}
+}
+
+func TestSelectFollowsDeclaredInputsLikeImports(t *testing.T) {
+	s := selectorFor(t, map[string]string{
+		"go.mod":              "module example.com/m\n",
+		"dbtest/dbtest.go":    "package dbtest\n",
+		"tool/main.go":        "package main\n",
+		"user/user_test.go":   "package user\n\nimport _ \"example.com/m/dbtest\"\n",
+		"other/other_test.go": "package other\n",
+	}, `{"variants": [{"name": "linux", "goos": "linux"}],
+		"inputs": {"dbtest": {"files": ["schema.sql"], "packages": ["tool"]}}}`)
+	assert.Equal(t, "user", selected(s.Select([]string{"schema.sql"}), "linux"))
+	assert.Equal(t, "user", selected(s.Select([]string{"tool/main.go"}), "linux"))
 }
 
 func TestSelectUsesCPUFeaturesOfTheTargetArchitecture(t *testing.T) {
@@ -177,27 +202,13 @@ func TestSelectFindsImportersOfAPackageRemovedFromOneBuild(t *testing.T) {
 	assert.Equal(t, "e2e", selected(s.Select([]string{"cmd/tool/tool_linux.go"}), "linux"))
 }
 
-func TestSelectRunsTheTopLevelPackageBesideDeclaredReaders(t *testing.T) {
-	s := selectorFor(t, map[string]string{
-		"go.mod":              "module example.com/m\n",
-		"root_test.go":        "package m\n",
-		"reader/r_test.go":    "package reader\n",
-		"other/other_test.go": "package other\n",
-	}, `{"variants": [{"name": "linux", "goos": "linux"}],
-		"inputs": {"reader": {"files": ["testdata/shared.json", "schema.json"]}}}`)
-	for _, file := range []string{"testdata/shared.json", "schema.json"} {
-		p := s.Select([]string{file})
-		assert.False(t, p.All)
-		assert.Equal(t, "example.com/m reader", selected(p, "linux"), file)
-	}
-	assert.True(t, s.Select([]string{"testdata/undeclared.json"}).All)
-}
-
 func TestRejectsConfigurationThatWouldHideTests(t *testing.T) {
 	for name, config := range map[string]string{
 		"unknown field":     `{"variants": [{"name": "a", "goos": "linux"}], "ignored": ["docs/**"]}`,
 		"no variants":       `{}`,
 		"duplicate variant": `{"variants": [{"name": "a", "goos": "linux"}, {"name": "a", "goos": "windows"}]}`,
+		"unknown system":    `{"variants": [{"name": "a", "goos": "windwos"}]}`,
+		"unknown processor": `{"variants": [{"name": "a", "goos": "linux", "goarch": "arm"}]}`,
 		"bad pattern":       `{"variants": [{"name": "a", "goos": "linux"}], "full": ["[a"]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -213,51 +224,6 @@ func TestRejectsConfigurationThatWouldHideTests(t *testing.T) {
 	assert.ErrorContains(t, err, `"renamed" matches no package`)
 }
 
-func TestAuditFindsUndeclaredReads(t *testing.T) {
-	s := newSelector(t, testConfig)
-	missed, err := s.Audit("linux", []Read{
-		{"base", "base/testdata/in.txt"},    // own testdata
-		{"mid", "base/base.go"},             // an import
-		{"mid", "web/app.ts"},               // nobody owns it, so it runs everything
-		{"lint", "schema/schema.sql"},       // declared
-		{"user", "schema/schema.sql"},       // declared for another package only
-		{"user", "base/base.go"},            // unrelated source
-		{"base", "migrate/sql/" + NewEntry}, // lists another package's directory
-		{"win", "docs/guide.md"},            // not part of this variant
-	})
-	require.NoError(t, err)
-	assert.Equal(t, []MissedRead{
-		{"base", []string{"migrate/sql/" + NewEntry}},
-		{"user", []string{"base/base.go", "schema/schema.sql"}},
-	}, missed)
-
-	_, err = s.Audit("typo", nil)
-	assert.ErrorContains(t, err, `no variant "typo"`)
-}
-
-func TestReadsFromLogs(t *testing.T) {
-	s := newSelector(t, testConfig)
-	root := s.root
-	logs := t.TempDir()
-	testlog := filepath.Join(logs, "a.tl")
-	require.NoError(t, os.WriteFile(testlog, []byte("# test log\ngetenv HOME\nopen testdata/in.txt\nopen testdata/missing\nopen "+
-		filepath.Join(root, "docs")+"\nchdir "+filepath.Join(root, "mid")+"\nopen ../schema/schema.sql\nopen "+filepath.Join(logs, "a.tl")+"\n"), 0o600))
-	reads, err := ReadsFromTestlog(root, "base", testlog)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []Read{{"base", "base/testdata/in.txt"}, {"base", "docs/" + NewEntry}, {"base", "schema/schema.sql"}}, reads)
-
-	strace := filepath.Join(logs, "a.st")
-	require.NoError(t, os.WriteFile(strace, []byte(
-		`12 openat(AT_FDCWD<`+root+`/e2e>, "../web/app.ts", O_RDONLY|O_CLOEXEC) = 3<`+root+"/web/app.ts>\n"+
-			`12 openat(AT_FDCWD<`+root+`>, "nope", O_RDONLY) = -1 ENOENT (No such file or directory)`+"\n"+
-			`13 execve("/usr/bin/git", ["git", "status"], 0x1 /* 9 vars */) = 0`+"\n"+
-			`13 openat(AT_FDCWD<`+root+`>, "docs/guide.md", O_RDONLY) = 3<`+root+"/docs/guide.md>\n"+
-			`12 <... openat resumed>) = 4<`+root+"/schema/schema.sql>\n"), 0o600))
-	reads, err = ReadsFromStrace(root, "e2e", strace)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []Read{{"e2e", "web/app.ts"}, {"e2e", "schema/schema.sql"}}, reads)
-}
-
 func TestCheck(t *testing.T) {
 	plan := VariantPlan{Skipped: []string{"m/skipped", "m/flaky"}}
 	out, err := Check(plan, strings.NewReader(`{"Action":"fail","Package":"m/skipped","Test":"TestReal"}
@@ -271,6 +237,16 @@ func TestCheck(t *testing.T) {
 `))
 	require.NoError(t, err)
 	assert.Equal(t, Outcome{Failed: []string{"m/run.TestKnown", "m/skipped.TestReal"}, Missed: []string{"m/skipped.TestReal"}, Selected: 4 * time.Second, Skipped: 4500 * time.Millisecond}, out)
+
+	// Shards of one package share a report. The second one's pass must not hide
+	// that the first one crashed without naming a test.
+	out, err = Check(plan, strings.NewReader(`{"Action":"pass","Package":"m/skipped","Test":"TestA"}
+{"Action":"fail","Package":"m/skipped"}
+{"Action":"pass","Package":"m/skipped","Test":"TestB"}
+{"Action":"pass","Package":"m/skipped"}
+`))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"m/skipped"}, out.Missed)
 
 	_, err = Check(plan, strings.NewReader("not json\n"))
 	assert.Error(t, err)

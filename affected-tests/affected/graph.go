@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"go/build"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -28,15 +29,15 @@ type graph struct {
 	variant Variant
 	module  string
 	pkgs    map[string]*pkg
-	// excluded holds directories whose Go files this variant does not build.
-	excluded map[string]bool
+	// unbuilt holds the Go files that this variant's build constraints leave out.
+	unbuilt map[string]bool
 }
 
 // loadGraph parses package clauses, build constraints, imports, and embeds. It
 // resolves nothing outside the module, so it needs no downloaded modules and
 // can describe any operating system from any other.
 func loadGraph(root, module string, v Variant) (*graph, error) {
-	g := &graph{variant: v, module: module, pkgs: map[string]*pkg{}, excluded: map[string]bool{}}
+	g := &graph{variant: v, module: module, pkgs: map[string]*pkg{}, unbuilt: map[string]bool{}}
 	ctx := build.Default
 	ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled = v.GOOS, v.Arch, v.Cgo
 	ctx.BuildTags = v.Tags
@@ -63,29 +64,26 @@ func loadGraph(root, module string, v Variant) (*graph, error) {
 				return filepath.SkipDir
 			}
 		}
-		// Cross-compiled variants must not consult the host's go command.
-		p, err := ctx.ImportDir(name, build.IgnoreVendor)
-		if _, ok := errors.AsType[*build.NoGoError](err); ok {
-			if len(p.IgnoredGoFiles) > 0 {
-				g.excluded[rel] = true
-			}
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("read package %s for %s: %w", rel, v.Name, err)
-		}
-		g.pkgs[rel] = &pkg{
-			dir:         rel,
-			hasTests:    len(p.TestGoFiles)+len(p.XTestGoFiles) > 0,
-			imports:     g.local(p.Imports),
-			testImports: append(g.local(p.TestImports), g.local(p.XTestImports)...),
-			embed:       p.EmbedPatterns,
-			testEmbed:   append(append([]string{}, p.TestEmbedPatterns...), p.XTestEmbedPatterns...),
-		}
-		return nil
+		return g.load(ctx, root, rel)
 	})
 	if err != nil {
 		return nil, err
+	}
+	// The go command leaves testdata out of ./..., but a package there can be
+	// imported like any other.
+	for queue := slices.Collect(maps.Values(g.pkgs)); len(queue) > 0; queue = queue[1:] {
+		for _, dir := range slices.Concat(queue[0].imports, queue[0].testImports) {
+			if g.pkgs[dir] != nil || !exists(os.DirFS(root), dir) {
+				continue
+			}
+			if err := g.load(ctx, root, dir); err != nil {
+				return nil, err
+			}
+			if p := g.pkgs[dir]; p != nil {
+				p.hasTests = false
+				queue = append(queue, p)
+			}
+		}
 	}
 	if len(g.pkgs) == 0 {
 		return nil, fmt.Errorf("no Go packages for %s", v.Name)
@@ -106,6 +104,31 @@ func toolTags(arch string) []string {
 		tags = append(tags, "arm64.v8.0")
 	}
 	return tags
+}
+
+// load reads the package in dir, if this variant builds one there.
+func (g *graph) load(ctx build.Context, root, dir string) error {
+	p, err := ctx.ImportDir(filepath.Join(root, filepath.FromSlash(dir)), build.IgnoreVendor)
+	if p != nil {
+		for _, name := range p.IgnoredGoFiles {
+			g.unbuilt[path.Join(dir, name)] = true
+		}
+	}
+	if _, ok := errors.AsType[*build.NoGoError](err); ok {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read package %s for %s: %w", dir, g.variant.Name, err)
+	}
+	g.pkgs[dir] = &pkg{
+		dir:         dir,
+		hasTests:    len(p.TestGoFiles)+len(p.XTestGoFiles) > 0,
+		imports:     g.local(p.Imports),
+		testImports: append(g.local(p.TestImports), g.local(p.XTestImports)...),
+		embed:       p.EmbedPatterns,
+		testEmbed:   slices.Concat(p.TestEmbedPatterns, p.XTestEmbedPatterns),
+	}
+	return nil
 }
 
 func (g *graph) local(imports []string) []string {

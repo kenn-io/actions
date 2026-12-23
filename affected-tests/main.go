@@ -23,9 +23,7 @@ import (
 
 const usage = `usage:
   affected-tests select [--root DIR] [--config FILE] [--base REV] [--report-only]
-  affected-tests check --variant NAME --skipped JSON --reports GLOBS [--dir DIR] [--suite NAME --record FILE]
-  affected-tests gather --repo OWNER/NAME --since YYYY-MM-DD DIR
-  affected-tests audit --variant NAME [--root DIR] [--config FILE] LOG_DIR`
+  affected-tests check --variant NAME --skipped JSON --reports GLOBS [--dir DIR] [--suite NAME --record FILE]`
 
 // fullLabel on a pull request, or fullTrailer in its last commit message,
 // runs every test.
@@ -45,7 +43,7 @@ func run() int {
 		return 2
 	}
 	commands := map[string]func(context.Context, []string) error{
-		"select": runSelect, "check": runCheck, "gather": runGather, "audit": runAudit,
+		"select": runSelect, "check": runCheck,
 	}
 	command, ok := commands[args[0]]
 	if !ok {
@@ -105,6 +103,32 @@ func runSelect(ctx context.Context, args []string) error {
 	return nil
 }
 
+// record is what one test job leaves behind, so that a trial can be added up.
+type record struct {
+	Version         int      `json:"version"`
+	Run             string   `json:"run"`
+	Attempt         string   `json:"attempt"`
+	Commit          string   `json:"commit"`
+	Variant         string   `json:"variant"`
+	Suite           string   `json:"suite"`
+	SelectedSeconds float64  `json:"selected_seconds"`
+	SkippedSeconds  float64  `json:"skipped_seconds"`
+	Failed          []string `json:"failed"`
+	Missed          []string `json:"missed"`
+	SkippedPackages []string `json:"skipped_packages"`
+}
+
+func writeRecord(name string, r record) error {
+	r.Version = 1
+	r.Run, r.Attempt = os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_RUN_ATTEMPT")
+	r.Commit = os.Getenv("GITHUB_SHA")
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(name, append(data, '\n'), 0o600)
+}
+
 // choose falls back to a full run whenever it cannot establish what changed.
 func choose(ctx context.Context, s *affected.Selector, root, base string) affected.Plan {
 	if base == "" {
@@ -128,6 +152,10 @@ func choose(ctx context.Context, s *affected.Selector, root, base string) affect
 			return s.Full("the last commit says " + fullTrailer)
 		}
 		base = "HEAD^1"
+	}
+	// git names changed files from the top of the repository.
+	if prefix, err := git(ctx, root, "rev-parse", "--show-prefix"); err != nil || strings.TrimSpace(prefix) != "" {
+		return s.Full("the module is not at the top of its repository")
 	}
 	out, err := git(ctx, root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--")
 	if err != nil {
@@ -344,74 +372,4 @@ func expandReports(dir, globs string) ([]string, error) {
 		files = append(files, matched...)
 	}
 	return files, nil
-}
-
-// runAudit reads logs named <package directory with / as %>.<pid>.tl or .st.
-func runAudit(_ context.Context, args []string) error {
-	flags := pflag.NewFlagSet("audit", pflag.ContinueOnError)
-	root := flags.String("root", ".", "Module root the tests ran in")
-	config := flags.String("config", ".github/affected-tests.json", "Configuration file, relative to the root")
-	variant := flags.String("variant", "", "Build configuration the tests ran with")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if flags.NArg() != 1 {
-		return errors.New(usage)
-	}
-	abs, err := filepath.Abs(*root)
-	if err != nil {
-		return err
-	}
-	selector, err := loadSelector(abs, *config)
-	if err != nil {
-		return err
-	}
-	logs, err := filepath.Glob(filepath.Join(flags.Arg(0), "*"))
-	if err != nil {
-		return err
-	}
-	if len(logs) == 0 {
-		return fmt.Errorf("no logs in %s", flags.Arg(0))
-	}
-	var reads []affected.Read
-	for _, name := range logs {
-		// Only the last two dots are ours; a directory name can hold others.
-		stem := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
-		stem = strings.TrimSuffix(stem, filepath.Ext(stem))
-		dir := strings.ReplaceAll(stem, "%", "/")
-		if dir == "ROOT" {
-			dir = "."
-		}
-		parse := affected.ReadsFromTestlog
-		if filepath.Ext(name) == ".st" {
-			parse = affected.ReadsFromStrace
-		}
-		r, err := parse(abs, dir, name)
-		if err != nil {
-			return err
-		}
-		reads = append(reads, r...)
-	}
-	missed, err := selector.Audit(*variant, reads)
-	if err != nil {
-		return err
-	}
-	for _, m := range missed {
-		fmt.Printf("%s: tests read %d files that would not select them\n", m.Dir, len(m.Files))
-		for i, f := range m.Files {
-			if i == 12 {
-				fmt.Printf("  and %d more\n", len(m.Files)-i)
-				break
-			}
-			if listed, ok := strings.CutSuffix(f, affected.NewEntry); ok {
-				f = listed + "* (the test lists this directory)"
-			}
-			fmt.Println("  " + f)
-		}
-	}
-	if len(missed) > 0 {
-		return fmt.Errorf("%d packages read files the configuration does not list; add them to inputs", len(missed))
-	}
-	fmt.Printf("Checked %d reads from %d logs; every one is accounted for\n", len(reads), len(logs))
-	return nil
 }

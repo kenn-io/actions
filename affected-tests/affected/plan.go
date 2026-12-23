@@ -154,109 +154,84 @@ func (s *Selector) apply(f string, changes []change) (string, error) {
 	}
 	for i, g := range s.graphs {
 		for dir, p := range g.pkgs {
-			for _, e := range p.embed {
-				if embeds(dir, e, f) {
-					changes[i].built[dir] = "embeds " + f
-					note("embedded by " + dir)
-				}
+			embedsFile := func(e string) bool { return embeds(dir, e, f) && !s.inNestedModule(f) }
+			if slices.ContainsFunc(p.embed, embedsFile) {
+				changes[i].built[dir] = "embeds " + f
+				note("embedded by " + dir)
 			}
-			for _, e := range p.testEmbed {
-				if embeds(dir, e, f) {
-					changes[i].tests[dir] = "tests embed " + f
-					note("embedded by tests of " + dir)
-				}
+			if slices.ContainsFunc(p.testEmbed, embedsFile) {
+				changes[i].tests[dir] = "tests embed " + f
+				note("embedded by tests of " + dir)
 			}
 			for key, in := range s.config.Inputs {
 				if _, ok := matchAny([]string{key}, dir); !ok {
 					continue
 				}
 				if _, ok := matchAny(in.Files, f); ok {
-					changes[i].tests[dir] = "tests read " + f
-					note("read by tests of " + dir)
+					changes[i].built[dir] = "uses " + f
+					note("used by " + dir)
 				}
 			}
 		}
 	}
-	if g, ok := matchAny(s.config.Ignore, f); ok && !strings.HasSuffix(f, ".go") {
+	placed, err := s.place(f, changes, note)
+	if err != nil {
+		return "", err
+	}
+	isGo := strings.HasSuffix(f, ".go")
+	if g, ok := matchAny(s.config.Ignore, f); ok && !isGo {
 		note("otherwise ignored by " + g)
-	} else if err := s.own(f, changes, note); err != nil {
-		if len(effects) == 0 || !errors.Is(err, errUnowned) {
-			return "", err
-		}
+	} else if !placed && (isGo || len(effects) == 0) {
+		// A package that reads every Go file does not stand for all users of one.
+		return "", errors.New("not known to belong to any package")
 	}
 	return strings.Join(effects, "; "), nil
 }
 
-var errUnowned = errors.New("belongs to no Go package")
-
-// own attributes a file to the package whose directory holds it.
-func (s *Selector) own(f string, changes []change, note func(string)) error {
-	dir, inTestdata := path.Dir(f), false
-	if before, _, ok := strings.Cut("/"+f, "/testdata/"); ok {
-		dir, inTestdata = path.Clean(strings.TrimPrefix(before, "/")), true
+// place finds the package that a Go file or a testdata file belongs to.
+func (s *Selector) place(f string, changes []change, note func(string)) (bool, error) {
+	dir := path.Dir(f)
+	loaded := func(dir string) bool {
+		return slices.ContainsFunc(s.graphs, func(g *graph) bool { return g.pkgs[dir] != nil })
 	}
-	if strings.HasSuffix(f, ".go") && !inTestdata {
+	before, _, inTestdata := strings.Cut("/"+f, "/testdata/")
+	if strings.HasSuffix(f, ".go") && (!inTestdata || loaded(dir)) {
+		if s.inNestedModule(f) {
+			return false, nil
+		}
+		if exists(os.DirFS(s.root), f) && !slices.ContainsFunc(s.graphs, func(g *graph) bool {
+			return g.pkgs[dir] != nil && !g.unbuilt[f]
+		}) {
+			return false, errors.New("no configured variant builds it")
+		}
 		// Mark every build, even one that no longer has the package: an importer
 		// left behind there does not compile. A mark nobody imports does nothing.
-		kind := "source of "
-		owned, excluded := false, false
-		for i, g := range s.graphs {
+		for i := range changes {
 			if strings.HasSuffix(f, "_test.go") {
-				kind = "tests of "
 				changes[i].tests[dir] = "tests changed in " + f
 			} else {
 				changes[i].built[dir] = "changed " + f
 			}
-			owned = owned || g.pkgs[dir] != nil
-			excluded = excluded || g.excluded[dir]
 		}
-		switch {
-		case owned:
-			note(kind + dir)
-		case excluded:
-			return errors.New("no configured variant builds it")
-		case exists(os.DirFS(s.root), f) || s.outsideModule(dir):
-			return errUnowned
-		default:
-			note("its package was removed")
-		}
-		return nil
+		note("Go file of " + dir)
+		return true, nil
 	}
-	// The module root holds too many unrelated files to own them, but a package
-	// there may read them, so it runs beside any package that declares them.
-	if path.Dir(f) == "." || strings.HasPrefix(f, "testdata/") {
+	// A test helper can read its testdata on behalf of its importers.
+	if owner := path.Clean(strings.TrimPrefix(before, "/")); inTestdata && loaded(owner) {
 		for i := range changes {
-			changes[i].tests["."] = "may read " + f
+			changes[i].built[owner] = "testdata changed in " + f
 		}
+		note("testdata of " + owner)
+		return true, nil
 	}
-	for ; dir != "."; dir = path.Dir(dir) {
-		owned := false
-		for i, g := range s.graphs {
-			if g.pkgs[dir] == nil {
-				continue
-			}
-			owned = true
-			if inTestdata {
-				changes[i].tests[dir] = "testdata changed in " + f
-			} else {
-				changes[i].built[dir] = "changed " + f
-			}
-		}
-		if owned {
-			note("data of " + dir)
-			return nil
-		}
-	}
-	return errUnowned
+	return false, nil
 }
 
-// outsideModule reports whether the go command leaves dir out of the module's
-// packages.
-func (s *Selector) outsideModule(dir string) bool {
-	for ; dir != "."; dir = path.Dir(dir) {
-		base := path.Base(dir)
-		if strings.HasPrefix(base, ".") || strings.HasPrefix(base, "_") || base == "node_modules" ||
-			exists(os.DirFS(s.root), path.Join(dir, "go.mod")) {
+// inNestedModule reports whether f belongs to another module, which this
+// module's packages neither include nor embed.
+func (s *Selector) inNestedModule(f string) bool {
+	for dir := path.Dir(f); dir != "."; dir = path.Dir(dir) {
+		if exists(os.DirFS(s.root), path.Join(dir, "go.mod")) {
 			return true
 		}
 	}
@@ -281,7 +256,7 @@ func (s *Selector) resolve(g *graph, c change) VariantPlan {
 			for _, dirs := range []iter.Seq[string]{maps.Keys(g.pkgs), maps.Keys(c.built)} {
 				for d := range dirs {
 					if _, ok := matchAny(in.Packages, d); ok {
-						testers[d] = append(testers[d], dir)
+						importers[d] = append(importers[d], dir)
 					}
 				}
 			}
