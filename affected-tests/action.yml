@@ -1,0 +1,38 @@
+name: Affected tests
+description: >-
+  Pick the Go packages whose tests a pull request can affect, and explain the
+  choice. It only reports: it cannot skip a test.
+
+inputs:
+  config:
+    description: Configuration file, relative to the checkout.
+    default: .github/affected-tests.json
+
+outputs:
+  packages:
+    description: >-
+      JSON object from variant name to the import paths selection would test.
+      Pass it to affected-tests/check. Empty if this action failed.
+    value: ${{ steps.select.outputs.packages }}
+
+runs:
+  using: composite
+  steps:
+    # The lockfile of each repository that calls this action pins this tag;
+    # this repository's own lockfile does not cover it.
+    - name: Set up Go for the selector
+      uses: actions/setup-go@v7.0.0 # jactionlint ignore=unpinned-uses
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache-dependency-path: ${{ github.action_path }}/go.sum
+    - name: Choose tests
+      id: select
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        ROOT: ${{ github.workspace }}
+        CONFIG: ${{ inputs.config }}
+        # The caller's build flags and workspace do not apply to this tool.
+        GOFLAGS: ""
+        GOWORK: "off"
+      run: go run . select --root "$ROOT" --config "$CONFIG"

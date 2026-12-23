@@ -1,0 +1,56 @@
+name: Check affected tests
+description: >-
+  Compare a run of every test with the affected-tests choice. Warns about each
+  failed test that selection would have skipped, and reports the time it would
+  have saved. Needs Go on the PATH.
+
+inputs:
+  packages:
+    description: The packages output of affected-tests.
+    required: true
+  variant:
+    description: The configured variant these tests ran as.
+    required: true
+  reports:
+    description: go test -json files, one glob per line, relative to the workspace.
+    required: true
+
+  suite:
+    description: >-
+      Name for this test job, unique within the workflow run. When set, the
+      comparison is saved as an artifact.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Compare results with the choice
+      id: compare
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        VARIANT: ${{ inputs.variant }}
+        REPORTS: ${{ inputs.reports }}
+        SUITE: ${{ inputs.suite }}
+        RECORD: ${{ runner.temp }}/affected-tests-record.json
+        DIR: ${{ github.workspace }}
+        TOOL: ${{ github.action_path }}/..
+        # The caller's build flags and workspace do not apply to this tool.
+        GOFLAGS: ""
+        GOWORK: "off"
+        # The caller may pin an older Go than this tool needs.
+        GOTOOLCHAIN: auto
+      run: |
+        cd "$TOOL"
+        rm -f "$RECORD"
+        go run . check --variant "$VARIANT" --packages "$PACKAGES" --reports "$REPORTS" --dir "$DIR" --suite "$SUITE" --record "$RECORD"
+        if [ -n "$SUITE" ] && [ -f "$RECORD" ]; then echo "save=true" >> "$GITHUB_OUTPUT"; fi
+    # The lockfile of each repository that calls this action pins this tag;
+    # this repository's own lockfile does not cover it.
+    - name: Save the comparison
+      if: steps.compare.outputs.save == 'true'
+      uses: actions/upload-artifact@v7.0.2 # jactionlint ignore=unpinned-uses
+      with:
+        name: affected-tests-${{ inputs.suite }}-attempt-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/affected-tests-record.json
+        retention-days: 30
