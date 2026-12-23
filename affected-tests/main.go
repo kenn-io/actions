@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -114,6 +115,7 @@ type record struct {
 	SkippedSeconds  float64  `json:"skipped_seconds"`
 	Failed          []string `json:"failed"`
 	Missed          []string `json:"missed"`
+	Incomplete      []string `json:"incomplete"`
 	Selected        []string `json:"selected_packages"`
 }
 
@@ -277,7 +279,12 @@ func outputs(plan affected.Plan) (string, error) {
 	for name, v := range plan.Variants {
 		selected[name] = []string{}
 		for _, p := range v.Selected {
-			selected[name] = append(selected[name], p.Path)
+			// The module name in every entry would double the size.
+			dir := "."
+			if rest, ok := strings.CutPrefix(p.Path, plan.Module+"/"); ok {
+				dir = rest
+			}
+			selected[name] = append(selected[name], dir)
 		}
 	}
 	packages, err := json.Marshal(selected)
@@ -318,15 +325,23 @@ func runCheck(_ context.Context, args []string) error {
 	if !ok {
 		return fmt.Errorf("no variant %q in --packages", *variant)
 	}
+	module, err := affected.ModulePath(*dir)
+	if err != nil {
+		return err
+	}
+	for i, d := range list {
+		list[i] = path.Join(module, d)
+	}
 	files, err := expandReports(*dir, *reports)
 	if err != nil {
 		return err
 	}
-	if len(files) == 0 {
-		fmt.Println("No test reports match, so there is nothing to compare.")
-		return nil
-	}
 	var total affected.Outcome
+	if len(files) == 0 {
+		// A job that fails to compile its tests can end here. It must not look
+		// like a run without failures.
+		total.Incomplete = []string{"no test report"}
+	}
 	for _, name := range files {
 		f, err := os.Open(name)
 		if err != nil {
@@ -338,6 +353,7 @@ func runCheck(_ context.Context, args []string) error {
 		}
 		total.Failed = append(total.Failed, o.Failed...)
 		total.Missed = append(total.Missed, o.Missed...)
+		total.Incomplete = append(total.Incomplete, o.Incomplete...)
 		total.Selected += o.Selected
 		total.Skipped += o.Skipped
 	}
@@ -348,12 +364,16 @@ func runCheck(_ context.Context, args []string) error {
 		fmt.Printf("::warning title=Selection would have missed a failure::%s\n", m)
 		fmt.Fprintf(&text, "- Would have missed a failure: `%s`\n", m)
 	}
+	for _, name := range total.Incomplete {
+		fmt.Printf("::warning title=Affected tests has no complete result::%s\n", name)
+		fmt.Fprintf(&text, "- No complete result: `%s`\n", name)
+	}
 	fmt.Print(text.String())
 	if *recordFile != "" {
 		if err := writeRecord(*recordFile, record{
 			Variant: *variant, Suite: *suite, Selected: list,
 			SelectedSeconds: total.Selected.Seconds(), SkippedSeconds: total.Skipped.Seconds(),
-			Failed: total.Failed, Missed: total.Missed,
+			Failed: total.Failed, Missed: total.Missed, Incomplete: total.Incomplete,
 		}); err != nil {
 			return fmt.Errorf("write record: %w", err)
 		}

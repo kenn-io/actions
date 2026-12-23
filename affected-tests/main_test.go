@@ -128,11 +128,13 @@ func TestCustomConfigurationChangeRunsEverything(t *testing.T) {
 
 func TestOutputsFailWhenWindowsCannotPassThem(t *testing.T) {
 	plan := affected.Plan{Variants: map[string]affected.VariantPlan{"linux": {Selected: []affected.Package{{Path: "m/a"}}}}}
+	plan.Module = "m"
+	plan.Variants["linux"] = affected.VariantPlan{Selected: []affected.Package{{Path: "m"}, {Path: "m/a"}}}
 	text, err := outputs(plan)
 	require.NoError(t, err)
-	assert.Equal(t, "packages={\"linux\":[\"m/a\"]}\n", text)
+	assert.Equal(t, "packages={\"linux\":[\".\",\"a\"]}\n", text)
 
-	plan.Variants["linux"].Selected[0].Path = strings.Repeat("a", maxOutput)
+	plan.Variants["linux"].Selected[0].Path = "m/" + strings.Repeat("a", maxOutput)
 	_, err = outputs(plan)
 	assert.Error(t, err)
 }
@@ -145,18 +147,26 @@ func TestCheckSavesARecord(t *testing.T) {
 {"Action":"fail","Package":"m/a","Test":"TestA"}
 {"Action":"fail","Package":"m/a","Elapsed":90}
 `), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module m\n"), 0o600))
 	t.Setenv("GITHUB_STEP_SUMMARY", "")
 	t.Setenv("GITHUB_RUN_ID", "7")
 	t.Setenv("GITHUB_RUN_ATTEMPT", "2")
 	t.Setenv("GITHUB_SHA", "abc")
 	require.NoError(t, runCheck(t.Context(), []string{
-		"--variant", "linux", "--packages", `{"linux": ["m/a"]}`, "--reports", report, "--suite", "unit", "--record", file,
+		"--variant", "linux", "--packages", `{"linux": ["a"]}`, "--dir", dir, "--reports", report, "--suite", "unit", "--record", file,
 	}))
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"version": 1, "run": "7", "attempt": "2", "commit": "abc", "variant": "linux", "suite": "unit",
-		"selected_seconds": 90, "skipped_seconds": 30, "failed": ["m/a.TestA", "m/b.TestB"], "missed": ["m/b.TestB"],
+		"selected_seconds": 90, "skipped_seconds": 30, "failed": ["m/a.TestA", "m/b.TestB"], "missed": ["m/b.TestB"], "incomplete": null,
 		"selected_packages": ["m/a"]}`, string(data))
+
+	require.NoError(t, runCheck(t.Context(), []string{
+		"--variant", "linux", "--packages", `{"linux": ["a"]}`, "--dir", dir, "--reports", "none/*.json", "--record", file,
+	}))
+	data, err = os.ReadFile(file)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"incomplete":["no test report"]`)
 }
 
 func TestChooseRunsEverythingForAModuleInASubfolder(t *testing.T) {

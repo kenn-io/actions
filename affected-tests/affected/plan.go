@@ -7,15 +7,16 @@ import (
 	"maps"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
+	"golang.org/x/mod/modfile"
 )
 
 // Plan says which packages' tests to run, and why.
 type Plan struct {
+	Module string `json:"module"`
 	// All is set when every test must run. Selected then lists every package.
 	All      bool                   `json:"all"`
 	Reasons  []string               `json:"reasons,omitempty"`
@@ -44,6 +45,7 @@ type Package struct {
 // Selector answers which tests a set of changed files can affect.
 type Selector struct {
 	root   string
+	module string
 	config Config
 	graphs []*graph
 	// full is a reason to run everything whatever changed.
@@ -52,15 +54,12 @@ type Selector struct {
 
 // NewSelector reads the module checked out at root.
 func NewSelector(root string, config Config) (*Selector, error) {
-	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
-	if err != nil {
-		return nil, fmt.Errorf("read module: %w", err)
-	}
-	module, err := modulePath(gomod)
+	mod, err := readModule(root)
 	if err != nil {
 		return nil, err
 	}
-	s := &Selector{root: root, config: config}
+	module := mod.Module.Mod.Path
+	s := &Selector{root: root, module: module, config: config}
 	for _, v := range config.Variants {
 		g, err := loadGraph(root, module, v)
 		if err != nil {
@@ -68,8 +67,8 @@ func NewSelector(root string, config Config) (*Selector, error) {
 		}
 		s.graphs = append(s.graphs, g)
 	}
-	if strings.Contains(string(gomod), "=> .") {
-		s.full = "go.mod replaces a module with a local directory, which can import this module back"
+	if exists(os.DirFS(root), "go.work") || slices.ContainsFunc(mod.Replace, func(r *modfile.Replace) bool { return r.New.Version == "" }) {
+		s.full = "the build uses a local copy of another module, which can import this one back"
 	}
 	return s, s.checkInputs()
 }
@@ -109,7 +108,7 @@ func (s *Selector) checkInputs() error {
 
 // Full returns a plan that runs everything.
 func (s *Selector) Full(reasons ...string) Plan {
-	p := Plan{All: true, Reasons: reasons, Variants: map[string]VariantPlan{}}
+	p := Plan{Module: s.module, All: true, Reasons: reasons, Variants: map[string]VariantPlan{}}
 	for _, g := range s.graphs {
 		vp := VariantPlan{Selected: []Package{}, Skipped: []string{}}
 		for _, dir := range slices.Sorted(maps.Keys(g.pkgs)) {
@@ -153,7 +152,7 @@ func (s *Selector) Select(files []string) Plan {
 		p.Files = effects
 		return p
 	}
-	p := Plan{Files: effects, Variants: map[string]VariantPlan{}}
+	p := Plan{Module: s.module, Files: effects, Variants: map[string]VariantPlan{}}
 	for i, g := range s.graphs {
 		p.Variants[g.variant.Name] = s.resolve(g, changes[i])
 	}
@@ -177,7 +176,7 @@ func (s *Selector) apply(f string, changes []change) (string, error) {
 	}
 	for i, g := range s.graphs {
 		for dir, p := range g.pkgs {
-			embedsFile := func(e string) bool { return embeds(dir, e, f) && !s.inNestedModule(f) }
+			embedsFile := func(e string) bool { return embeds(dir, e, f) && !inNestedModule(os.DirFS(s.root), f) }
 			if slices.ContainsFunc(p.embed, embedsFile) {
 				changes[i].built[dir] = "embeds " + f
 				note("embedded by " + dir)
@@ -231,7 +230,7 @@ func (s *Selector) place(f string, changes []change, note func(string)) bool {
 		} else {
 			built(dir, "changed ")
 		}
-		if compiled || !inTestdata && !s.inNestedModule(f) {
+		if compiled || !inTestdata && !inNestedModule(os.DirFS(s.root), f) {
 			note("source of " + dir)
 			placed = true
 		}
@@ -249,17 +248,6 @@ func (s *Selector) place(f string, changes []change, note func(string)) bool {
 		}
 	}
 	return placed
-}
-
-// inNestedModule reports whether f belongs to another module, which this
-// module's packages neither include nor embed.
-func (s *Selector) inNestedModule(f string) bool {
-	for dir := path.Dir(f); dir != "."; dir = path.Dir(dir) {
-		if exists(os.DirFS(s.root), path.Join(dir, "go.mod")) {
-			return true
-		}
-	}
-	return false
 }
 
 // resolve follows imports from the changed packages to every test that can

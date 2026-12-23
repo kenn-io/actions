@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"golang.org/x/mod/modfile"
 )
 
 // pkg is one package directory, named by its slash-separated path from the
@@ -73,7 +75,7 @@ func loadGraph(root, module string, v Variant) (*graph, error) {
 	// imported like any other.
 	for queue := slices.Collect(maps.Values(g.pkgs)); len(queue) > 0; queue = queue[1:] {
 		for _, dir := range slices.Concat(queue[0].imports, queue[0].testImports) {
-			if g.pkgs[dir] != nil || !exists(os.DirFS(root), dir) {
+			if g.pkgs[dir] != nil || !exists(os.DirFS(root), dir) || inNestedModule(os.DirFS(root), dir+"/x") {
 				continue
 			}
 			if err := g.load(ctx, root, dir); err != nil {
@@ -148,11 +150,38 @@ func (g *graph) local(imports []string) []string {
 
 func (g *graph) importPath(dir string) string { return path.Join(g.module, dir) }
 
-func modulePath(gomod []byte) (string, error) {
-	for line := range strings.Lines(string(gomod)) {
-		if f := strings.Fields(line); len(f) >= 2 && f[0] == "module" {
-			return strings.Trim(f[1], `"`), nil
+// ModulePath returns the path of the module whose go.mod is in root.
+func ModulePath(root string) (string, error) {
+	mod, err := readModule(root)
+	if err != nil {
+		return "", err
+	}
+	return mod.Module.Mod.Path, nil
+}
+
+func readModule(root string) (*modfile.File, error) {
+	name := filepath.Join(root, "go.mod")
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return nil, fmt.Errorf("read module: %w", err)
+	}
+	mod, err := modfile.Parse(name, data, nil)
+	if err != nil {
+		return nil, err
+	}
+	if mod.Module == nil {
+		return nil, errors.New("go.mod has no module line")
+	}
+	return mod, nil
+}
+
+// inNestedModule reports whether f belongs to another module, which this
+// module's packages neither include nor embed.
+func inNestedModule(root fs.FS, f string) bool {
+	for dir := path.Dir(f); dir != "."; dir = path.Dir(dir) {
+		if exists(root, path.Join(dir, "go.mod")) {
+			return true
 		}
 	}
-	return "", errors.New("go.mod has no module line")
+	return false
 }

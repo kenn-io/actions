@@ -214,12 +214,27 @@ func TestSelectFindsImportersOfAPackageRemovedFromOneBuild(t *testing.T) {
 	assert.Equal(t, "e2e", selected(s.Select([]string{"cmd/tool/tool_linux.go"}), "linux"))
 }
 
-func TestSelectRunsEverythingWithALocalReplacement(t *testing.T) {
+func TestSelectRunsEverythingWithALocalModule(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"replacement": {"go.mod": "module example.com/m\n\nreplace example.com/bridge => \"./bridge\"\n"},
+		"workspace":   {"go.mod": "module example.com/m\n", "go.work": "go 1.27\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files["a/a_test.go"] = "package a\n"
+			s := selectorFor(t, files, `{"variants": [{"name": "linux", "goos": "linux"}]}`)
+			assert.True(t, s.Select([]string{"a/a_test.go"}).All)
+		})
+	}
+}
+
+func TestSelectLeavesNestedModulesOut(t *testing.T) {
 	s := selectorFor(t, map[string]string{
-		"go.mod":      "module example.com/m\n\nreplace example.com/bridge => ./bridge\n",
-		"a/a_test.go": "package a\n",
+		"go.mod":      "module example.com/m\n",
+		"sub/go.mod":  "module example.com/m/sub\n",
+		"sub/p/p.go":  "package broken(\n",
+		"a/a_test.go": "package a\n\nimport _ \"example.com/m/sub/p\"\n",
 	}, `{"variants": [{"name": "linux", "goos": "linux"}]}`)
-	assert.True(t, s.Select([]string{"a/a_test.go"}).All)
+	assert.True(t, s.Select([]string{"sub/p/p.go"}).All)
 }
 
 func TestRejectsConfigurationThatWouldHideTests(t *testing.T) {
@@ -269,6 +284,18 @@ func TestCheck(t *testing.T) {
 {"Action":"pass","Package":"m/skipped","Test":"TestFlaky"}
 {"Action":"pass","Package":"m/skipped"}
 `, Outcome{}},
+		"failed and passed in one run with -count": {`{"Action":"fail","Package":"m/skipped","Test":"TestFlaky"}
+{"Action":"pass","Package":"m/skipped","Test":"TestFlaky"}
+{"Action":"fail","Package":"m/skipped"}
+`, Outcome{Failed: []string{"m/skipped.TestFlaky"}, Missed: []string{"m/skipped.TestFlaky"}}},
+		"report stops early": {`{"Action":"start","Package":"m/skipped"}
+{"Action":"run","Package":"m/skipped","Test":"TestA"}
+`, Outcome{Incomplete: []string{"m/skipped"}}},
+		"one shard stops early, the next passes": {`{"Action":"start","Package":"m/skipped"}
+{"Action":"run","Package":"m/skipped","Test":"TestA"}
+{"Action":"start","Package":"m/skipped"}
+{"Action":"pass","Package":"m/skipped"}
+`, Outcome{Incomplete: []string{"m/skipped"}}},
 		"crash in one shard, pass in the next": {`{"Action":"pass","Package":"m/skipped","Test":"TestA"}
 {"Action":"fail","Package":"m/skipped"}
 {"Action":"pass","Package":"m/skipped","Test":"TestB"}

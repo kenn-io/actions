@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"time"
 )
@@ -16,22 +17,29 @@ type Outcome struct {
 	Failed []string
 	// Missed are the failed ones in packages the plan would have skipped.
 	Missed []string
+	// Incomplete are packages whose report stops before their result, so
+	// nothing is known about the rest of their tests.
+	Incomplete []string
 	// Selected and Skipped are summed package test times.
 	Selected, Skipped time.Duration
 }
 
+// packageRun is one run of a package's tests that has not ended yet.
+type packageRun struct {
+	failed  map[string]bool
+	running map[string]bool
+}
+
 // Check reads go test -json events, possibly from several runs in a row. A test
-// that failed and then passed on a rerun counts as passed. A package outside
+// that failed and then passed in a later run counts as passed. A package outside
 // selected counts as skipped, even one the plan never saw.
 func Check(selected []string, events io.Reader) (Outcome, error) {
 	type key struct{ pkg, test string }
 	last := map[key]string{}
-	// failed counts named failures in a package's current run, and running holds
-	// tests that have not finished. A package failure that no named test
-	// explains, or that cut a test off, stands: no rerun can clear it.
-	failed := map[string]int{}
-	running := map[key]bool{}
-	broken := map[string]bool{}
+	runs := map[string]*packageRun{}
+	// broken holds packages with a failure that no named test explains, or that
+	// cut a test off. It stands: no rerun can clear it.
+	broken, incomplete := map[string]bool{}, map[string]bool{}
 	var out Outcome
 	scan := bufio.NewScanner(events)
 	scan.Buffer(nil, 64<<20)
@@ -46,36 +54,44 @@ func Check(selected []string, events io.Reader) (Outcome, error) {
 		if err := json.Unmarshal(scan.Bytes(), &e); err != nil {
 			return Outcome{}, fmt.Errorf("parse test event: %w", err)
 		}
+		if e.Package == "" {
+			continue // Build output names no package.
+		}
+		run := runs[e.Package]
+		if e.Action == "start" && run != nil {
+			incomplete[e.Package] = true
+			run = nil
+		}
+		if run == nil {
+			run = &packageRun{map[string]bool{}, map[string]bool{}}
+			runs[e.Package] = run
+		}
 		if e.Test != "" {
-			k := key{e.Package, e.Test}
 			switch e.Action {
 			case "run":
-				running[k] = true
-			case "fail", "pass":
-				last[k] = e.Action
-				if e.Action == "fail" {
-					failed[e.Package]++
+				run.running[e.Test] = true
+			case "fail":
+				run.failed[e.Test] = true
+				last[key{e.Package, e.Test}] = e.Action
+				delete(run.running, e.Test)
+			case "pass":
+				// With -count, a pass does not undo a failure in the same run.
+				if !run.failed[e.Test] {
+					last[key{e.Package, e.Test}] = e.Action
 				}
-				delete(running, k)
+				delete(run.running, e.Test)
 			case "skip":
-				delete(running, k)
+				delete(run.running, e.Test)
 			}
 			continue
 		}
-		if e.Action != "pass" && e.Action != "fail" {
+		if e.Action != "pass" && e.Action != "fail" && e.Action != "skip" {
 			continue
 		}
-		cutOff := false
-		for k := range running {
-			if k.pkg == e.Package {
-				cutOff = true
-				delete(running, k)
-			}
-		}
-		if e.Action == "fail" && (failed[e.Package] == 0 || cutOff) {
+		if e.Action == "fail" && (len(run.failed) == 0 || len(run.running) > 0) {
 			broken[e.Package] = true
 		}
-		delete(failed, e.Package)
+		delete(runs, e.Package)
 		d := time.Duration(e.Elapsed * float64(time.Second))
 		if slices.Contains(selected, e.Package) {
 			out.Selected += d
@@ -86,6 +102,10 @@ func Check(selected []string, events io.Reader) (Outcome, error) {
 	if err := scan.Err(); err != nil {
 		return Outcome{}, fmt.Errorf("read test events: %w", err)
 	}
+	for pkg := range runs {
+		incomplete[pkg] = true
+	}
+	out.Incomplete = slices.Sorted(maps.Keys(incomplete))
 	fail := func(pkg, name string) {
 		out.Failed = append(out.Failed, name)
 		if !slices.Contains(selected, pkg) {

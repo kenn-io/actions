@@ -22,8 +22,8 @@ module downloads and works out Linux, Windows, and macOS from one Linux job.
 
 Module files, vendored code, workflows, local actions, `mise` files, Makefiles,
 and this action's configuration always mean everything, whatever `ignore` says.
-So do a Go file that no configured variant builds and a `go.mod` that replaces a
-module with a local directory.
+So do a Go file that no configured variant builds, a `go.work` file, and a
+`go.mod` that replaces a module with a local directory.
 
 Everything also runs outside pull requests, when the checkout is not GitHub's
 merge commit with both parents, and when the pull request has the `full-tests`
@@ -72,7 +72,7 @@ Describe the builds CI tests in `.github/affected-tests.json`:
 `goarch` defaults to `amd64`. Patterns are relative to the module root and
 support `**` and `{a,b}`, except that `inputs` names each package on its own, so
 a stale name cannot hide. `goos` is `linux`, `windows`, or `darwin`. `ignore`
-never hides Go files, embedded files, `testdata`, or `inputs`.
+never hides Go files, embedded files, `inputs`, or the `testdata` of a package.
 
 After each job that ran every test, compare its results with the choice:
 
@@ -88,7 +88,8 @@ After each job that ran every test, compare its results with the choice:
 
 It warns about each failed test that selection would have skipped, and reports
 how much test time selection would have saved. A test that failed and then
-passed on a rerun in the same report does not count.
+passed on a rerun in the same report does not count. A missing report, or one that
+stops early, is marked incomplete, because it says nothing about failures.
 
 With `suite` set, it also saves the comparison as an artifact named
 `affected-tests-<suite>-attempt-<n>` for 30 days, so a trial can be added up

@@ -269,7 +269,7 @@ jobs:
           PACKAGES: ${{ steps.affected.outputs.packages }}
           BROKEN: ${{ steps.broken.outcome }}/${{ steps.broken.outputs.packages }}
         run: |
-          test "$PACKAGES" = '{"linux":["example.com/fixture/a"]}'
+          test "$PACKAGES" = '{"linux":["a"]}'
           test "$BROKEN" = failure/
       - uses: $/affected-tests/check
         with:
