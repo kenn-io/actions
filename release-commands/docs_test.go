@@ -43,6 +43,8 @@ func TestExamples(t *testing.T) {
 		{"shell colored helper", ".sh", `info() { printf "${GREEN}%s${NC}\n" "$1"; }; info 'stub nope'`, nil},
 		{"shell static branches", ".sh", `if x; then echo 'stub run'; else echo 'stub nope'; fi`, []expectedBlock{{commands: []expectedExample{{"stub run", 1}, {"stub nope", 1}}}}},
 		{"version output beside command", ".md", "```text\nstub v0.38.0 (commit abc)\nstub nope\n```", []expectedBlock{{commands: []expectedExample{{"stub nope", 3}}}}},
+		{"cat heredoc", ".sh", "cat <<'END'\nNext:\n  stub run\n\nstub plain\nEND", []expectedBlock{{commands: []expectedExample{{"stub run", 3}, {"stub plain", 5}}}}},
+		{"powershell here-string", ".ps1", "Write-Info @'\r\nNext:\r\n  stub run\r\n\r\nstub plain\r\n'@", []expectedBlock{{commands: []expectedExample{{"stub run", 3}, {"stub plain", 5}}}}},
 		{"installer function", ".sh", "install() {\necho 'stub nope'\n}\ninstall", []expectedBlock{{commands: []expectedExample{{"stub nope", 2}}}}},
 		{"shell non-output strings", ".sh", `grep 'stub nope' file; command='stub nope' # echo 'stub nope'`, nil},
 		{"powershell non-output strings", ".ps1", "Select-String 'stub nope' file\n$command = 'stub nope'", nil},

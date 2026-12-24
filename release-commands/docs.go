@@ -28,9 +28,9 @@ type exampleBlock struct {
 
 const note = "Not in the latest release yet"
 
-var powershellWrites = regexp.MustCompile(`(?im)^[ \t]*write-[\w-]+[ \t]+('[^'\r\n]*'|"[^"\r\n]*")`)
+var powershellWrites = regexp.MustCompile(`(?ims)^[ \t]*write-[\w-]+[ \t]+(@'[ \t]*\r?\n.*?^'@|'[^'\r\n]*'|"[^"\r\n]*")`)
 
-// installerStrings reads static, single-line output and one-step message helpers.
+// installerStrings reads static output and one-step message helpers.
 func installerStrings(source []byte, powershell bool) ([]example, error) {
 	if !powershell {
 		return shellStrings(source)
@@ -38,11 +38,26 @@ func installerStrings(source []byte, powershell bool) ([]example, error) {
 	var messages []example
 	for _, match := range powershellWrites.FindAllSubmatchIndex(source, -1) {
 		text := string(source[match[2]:match[3]])
-		if value := text[1 : len(text)-1]; !strings.Contains(value, "$") {
-			messages = append(messages, example{text: value, line: bytes.Count(source[:match[2]], []byte{'\n'}) + 1})
+		line := bytes.Count(source[:match[2]], []byte{'\n'}) + 1
+		if strings.HasPrefix(text, "@'") {
+			_, body, _ := strings.Cut(text[:len(text)-2], "\n")
+			messages = append(messages, messageLines(body, line+1)...)
+		} else if value := text[1 : len(text)-1]; !strings.Contains(value, "$") {
+			messages = append(messages, example{text: value, line: line})
 		}
 	}
 	return messages, nil
+}
+
+func messageLines(body string, line int) []example {
+	var messages []example
+	for text := range strings.SplitSeq(body, "\n") {
+		if text != "" && !strings.Contains(text, "$") {
+			messages = append(messages, example{text: text, line: line})
+		}
+		line++
+	}
+	return messages
 }
 
 // shellStrings renders static printer calls and one-step message helpers.
@@ -73,6 +88,14 @@ func shellStrings(source []byte) ([]example, error) {
 	})
 	var messages []example
 	syntax.Walk(tree, func(node syntax.Node) bool {
+		if stmt, ok := node.(*syntax.Stmt); ok && len(stmt.Redirs) == 1 {
+			redirect := stmt.Redirs[0]
+			call, ok := stmt.Cmd.(*syntax.CallExpr)
+			if ok && len(call.Args) == 1 && call.Args[0].Lit() == "cat" &&
+				redirect.Op == syntax.Hdoc && redirect.N == nil && redirect.Hdoc != nil {
+				messages = append(messages, messageLines(redirect.Hdoc.Lit(), int(redirect.Hdoc.Pos().Line()))...)
+			}
+		}
 		call, ok := node.(*syntax.CallExpr)
 		if !ok {
 			return true
