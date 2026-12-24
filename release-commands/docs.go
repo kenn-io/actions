@@ -59,12 +59,12 @@ func messageLines(body string, line, openingLine int) []example {
 	return messages
 }
 
-func catHeredoc(stmt *syntax.Stmt) *syntax.Word {
+func catHeredoc(stmt *syntax.Stmt) *syntax.Redirect {
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) != 1 || call.Args[0].Lit() != "cat" {
 		return nil
 	}
-	var body *syntax.Word
+	var body *syntax.Redirect
 	for _, redirect := range stmt.Redirs {
 		if redirect.Op == syntax.DplOut && redirect.Word.Lit() == "2" {
 			continue
@@ -72,17 +72,56 @@ func catHeredoc(stmt *syntax.Stmt) *syntax.Word {
 		if (redirect.Op != syntax.Hdoc && redirect.Op != syntax.DashHdoc) || redirect.N != nil || body != nil {
 			return nil
 		}
-		body = redirect.Hdoc
+		body = redirect
 	}
 	return body
 }
 
-// shellStrings renders static printer calls and one-step message helpers.
-func shellStrings(source []byte) ([]example, error) {
-	tree, err := syntax.NewParser().Parse(bytes.NewReader(source), "")
-	if err != nil {
-		return nil, err
+func groupWritesFile(stmt *syntax.Stmt) bool {
+	switch stmt.Cmd.(type) {
+	case *syntax.Block, *syntax.Subshell:
+		for _, redirect := range stmt.Redirs {
+			switch redirect.Op {
+			case syntax.RdrAll, syntax.AppAll:
+				return true
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob:
+				if redirect.N == nil || redirect.N.Value == "1" {
+					return true
+				}
+			}
+		}
 	}
+	return false
+}
+
+func heredocLines(redirect *syntax.Redirect, source []byte, openingLine int) []example {
+	body := redirect.Hdoc
+	if body == nil {
+		return nil
+	}
+	line := int(body.Pos().Line())
+	messages := messageLines(body.Lit(), line, openingLine)
+	if redirect.Word.Lit() == "" || strings.Contains(redirect.Word.Lit(), "\\") {
+		return messages
+	}
+	// The parser joins continued lines. Count physical lines between messages.
+	raw := source[body.Pos().Offset():]
+	for i := range messages {
+		messages[i].line = line
+		for {
+			var part []byte
+			part, raw, _ = bytes.Cut(raw, []byte{'\n'})
+			line++
+			part = bytes.TrimSuffix(part, []byte{'\r'})
+			if (len(part)-len(bytes.TrimRight(part, "\\")))%2 == 0 {
+				break
+			}
+		}
+	}
+	return messages
+}
+
+func shellHelpers(tree *syntax.File, source []byte) map[string]*syntax.CallExpr {
 	helpers := map[string]*syntax.CallExpr{}
 	probe := "\x00"
 	syntax.Walk(tree, func(node syntax.Node) bool {
@@ -103,11 +142,24 @@ func shellStrings(source []byte) ([]example, error) {
 		})
 		return true
 	})
+	return helpers
+}
+
+// shellStrings renders static printer calls and one-step message helpers.
+func shellStrings(source []byte) ([]example, error) {
+	tree, err := syntax.NewParser().Parse(bytes.NewReader(source), "")
+	if err != nil {
+		return nil, err
+	}
+	helpers := shellHelpers(tree, source)
 	var messages []example
 	syntax.Walk(tree, func(node syntax.Node) bool {
 		if stmt, ok := node.(*syntax.Stmt); ok {
-			if body := catHeredoc(stmt); body != nil {
-				messages = append(messages, messageLines(body.Lit(), int(body.Pos().Line()), int(stmt.Pos().Line()))...)
+			if groupWritesFile(stmt) {
+				return false
+			}
+			if redirect := catHeredoc(stmt); redirect != nil {
+				messages = append(messages, heredocLines(redirect, source, int(stmt.Pos().Line()))...)
 			}
 		}
 		call, ok := node.(*syntax.CallExpr)

@@ -49,6 +49,8 @@ func TestExamples(t *testing.T) {
 		{"cat indented heredoc", ".sh", "cat <<-'END'\n\tstub run\n\tEND", []expectedBlock{{commands: []expectedExample{{"stub run", 2}}}}},
 		{"cat explicit stdout to stderr", ".sh", "cat 1>&2 <<'END'\nstub run\nEND", []expectedBlock{{commands: []expectedExample{{"stub run", 2}}}}},
 		{"cat file heredoc", ".sh", "cat <<'END' >file\nstub run\nEND", nil},
+		{"cat group file heredoc", ".sh", "{ cat <<'END'\nstub run\nEND\n} >file\necho stub plain", []expectedBlock{{commands: []expectedExample{{"stub plain", 5}}}}},
+		{"cat joined heredoc", ".sh", "cat <<END\nstub r\\\nun\nstub plain\nEND", []expectedBlock{{commands: []expectedExample{{"stub run", 2}, {"stub plain", 4}}}}},
 		{"literal here-string", ".ps1", "Write-Info @'\r\n# Not in the latest release yet\r\nstub run $HOME\r\n'@", []expectedBlock{{commands: []expectedExample{{"stub run $HOME", 3}}}}},
 		{"installer function", ".sh", "install() {\necho 'stub nope'\n}\ninstall", []expectedBlock{{commands: []expectedExample{{"stub nope", 2}}}}},
 		{"shell non-output strings", ".sh", `grep 'stub nope' file; command='stub nope' # echo 'stub nope'`, nil},
