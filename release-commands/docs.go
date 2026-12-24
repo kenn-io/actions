@@ -19,6 +19,7 @@ import (
 type example struct {
 	text        string
 	line        int
+	openingLine int
 	invocations [][]string
 }
 type exampleBlock struct {
@@ -41,7 +42,7 @@ func installerStrings(source []byte, powershell bool) ([]example, error) {
 		line := bytes.Count(source[:match[2]], []byte{'\n'}) + 1
 		if strings.HasPrefix(text, "@'") {
 			_, body, _ := strings.Cut(text[:len(text)-2], "\n")
-			messages = append(messages, messageLines(body, line+1)...)
+			messages = append(messages, messageLines(body, line+1, line)...)
 		} else if value := text[1 : len(text)-1]; !strings.Contains(value, "$") {
 			messages = append(messages, example{text: value, line: line})
 		}
@@ -49,15 +50,63 @@ func installerStrings(source []byte, powershell bool) ([]example, error) {
 	return messages, nil
 }
 
-func messageLines(body string, line int) []example {
+func messageLines(body string, line, openingLine int) []example {
 	var messages []example
 	for text := range strings.SplitSeq(body, "\n") {
-		if text != "" && !strings.Contains(text, "$") {
-			messages = append(messages, example{text: text, line: line})
-		}
+		messages = append(messages, example{text: text, line: line, openingLine: openingLine})
 		line++
 	}
-	return messages
+	return joinLines(messages, false)
+}
+
+func joinLines(lines []example, markdown bool) []example {
+	var joined []example
+	var pending example
+	for i, line := range lines {
+		value := strings.TrimRight(line.text, "\r\n")
+		if pending.text == "" {
+			pending = line
+			pending.text = strings.TrimLeft(value, " \t")
+		} else {
+			pending.text += strings.TrimSpace(value)
+		}
+		if prefix, ok := strings.CutSuffix(pending.text, "\\"); ok {
+			pending.text = prefix + " "
+			continue
+		}
+		if markdown && i+1 < len(lines) {
+			next := lines[i+1].text
+			trimmed := strings.TrimLeft(next, " \t")
+			if trimmed != next && strings.HasPrefix(trimmed, "[") {
+				pending.text += " "
+				continue
+			}
+		}
+		joined = append(joined, pending)
+		pending = example{}
+	}
+	if pending.text != "" {
+		joined = append(joined, pending)
+	}
+	return joined
+}
+
+func catHeredoc(stmt *syntax.Stmt) *syntax.Word {
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) != 1 || call.Args[0].Lit() != "cat" {
+		return nil
+	}
+	var body *syntax.Word
+	for _, redirect := range stmt.Redirs {
+		if redirect.Op == syntax.DplOut && redirect.N == nil && redirect.Word.Lit() == "2" {
+			continue
+		}
+		if redirect.Op != syntax.Hdoc || redirect.N != nil || body != nil {
+			return nil
+		}
+		body = redirect.Hdoc
+	}
+	return body
 }
 
 // shellStrings renders static printer calls and one-step message helpers.
@@ -88,12 +137,9 @@ func shellStrings(source []byte) ([]example, error) {
 	})
 	var messages []example
 	syntax.Walk(tree, func(node syntax.Node) bool {
-		if stmt, ok := node.(*syntax.Stmt); ok && len(stmt.Redirs) == 1 {
-			redirect := stmt.Redirs[0]
-			call, ok := stmt.Cmd.(*syntax.CallExpr)
-			if ok && len(call.Args) == 1 && call.Args[0].Lit() == "cat" &&
-				redirect.Op == syntax.Hdoc && redirect.N == nil && redirect.Hdoc != nil {
-				messages = append(messages, messageLines(redirect.Hdoc.Lit(), int(redirect.Hdoc.Pos().Line()))...)
+		if stmt, ok := node.(*syntax.Stmt); ok && len(stmt.Redirs) > 0 {
+			if body := catHeredoc(stmt); body != nil {
+				messages = append(messages, messageLines(body.Lit(), int(body.Pos().Line()), int(stmt.Pos().Line()))...)
 			}
 		}
 		call, ok := node.(*syntax.CallExpr)
@@ -238,7 +284,7 @@ func examples(file string, source []byte, binaries []string) ([]exampleBlock, er
 		}
 		blockLine := -1
 		for _, message := range messages {
-			marker, key := markerFor(message.line)
+			marker, key := markerFor(cmp.Or(message.openingLine, message.line))
 			if key != blockLine {
 				flush()
 				current.marker = marker
@@ -291,32 +337,13 @@ func examples(file string, source []byte, binaries []string) ([]exampleBlock, er
 				current = exampleBlock{marker: marker}
 				_ = ast.Walk(child, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 					if code, ok := node.(*ast.CodeBlock); ok && entering {
-						pending, start := "", 0
-						segments := code.Value.Segments()
-						for index, segment := range segments {
-							value := strings.TrimRight(string(segment.Bytes(source)), "\r\n")
-							if pending == "" {
-								start = bytes.Count(source[:segment.Start], []byte{'\n'}) + 1
-								pending = strings.TrimLeft(value, " \t")
-							} else {
-								pending += strings.TrimSpace(value)
-							}
-							if joined, found := strings.CutSuffix(pending, "\\"); found {
-								pending = joined + " "
-								continue
-							}
-							if index+1 < len(segments) {
-								following := string(segments[index+1].Bytes(source))
-								if strings.HasPrefix(strings.TrimLeft(following, " \t"), "[") && len(following) > len(strings.TrimLeft(following, " \t")) {
-									pending += " "
-									continue
-								}
-							}
-							add(pending, start)
-							pending = ""
+						var lines []example
+						for _, segment := range code.Value.Segments() {
+							line := bytes.Count(source[:segment.Start], []byte{'\n'}) + 1
+							lines = append(lines, example{text: string(segment.Bytes(source)), line: line})
 						}
-						if pending != "" {
-							add(pending, start)
+						for _, message := range joinLines(lines, true) {
+							add(message.text, message.line)
 						}
 						return ast.WalkSkipChildren, nil
 					}
