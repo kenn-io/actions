@@ -31,6 +31,11 @@ The preset does the following:
 
 - Sets `minimumReleaseAge` to 7 days with `internalChecksFilter: "strict"`, so
   Renovate creates no branch until a release has aged.
+- Counts a passed release-age check as success (`internalChecksAsSuccess`), so a
+  repository with `prCreation: "not-pending"` gets a pull request for a branch
+  that has no CI. Renovate ignores its own checks by default, and such a branch
+  stayed pending forever. A release-age check that has not passed still counts
+  as pending.
 - Requires a release timestamp. Renovate holds a release whose registry gives no
   publish date, such as a Microsoft Container Registry image, until someone
   updates it by hand.
