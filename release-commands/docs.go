@@ -121,7 +121,12 @@ func heredocLines(redirect *syntax.Redirect, source []byte, openingLine int) []e
 	return messages
 }
 
-func shellHelpers(tree *syntax.File, source []byte) map[string]*syntax.CallExpr {
+// shellStrings renders static printer calls and one-step message helpers.
+func shellStrings(source []byte) ([]example, error) {
+	tree, err := syntax.NewParser().Parse(bytes.NewReader(source), "")
+	if err != nil {
+		return nil, err
+	}
 	helpers := map[string]*syntax.CallExpr{}
 	probe := "\x00"
 	syntax.Walk(tree, func(node syntax.Node) bool {
@@ -142,16 +147,6 @@ func shellHelpers(tree *syntax.File, source []byte) map[string]*syntax.CallExpr 
 		})
 		return true
 	})
-	return helpers
-}
-
-// shellStrings renders static printer calls and one-step message helpers.
-func shellStrings(source []byte) ([]example, error) {
-	tree, err := syntax.NewParser().Parse(bytes.NewReader(source), "")
-	if err != nil {
-		return nil, err
-	}
-	helpers := shellHelpers(tree, source)
 	var messages []example
 	syntax.Walk(tree, func(node syntax.Node) bool {
 		if stmt, ok := node.(*syntax.Stmt); ok {
