@@ -98,10 +98,10 @@ func catHeredoc(stmt *syntax.Stmt) *syntax.Word {
 	}
 	var body *syntax.Word
 	for _, redirect := range stmt.Redirs {
-		if redirect.Op == syntax.DplOut && redirect.N == nil && redirect.Word.Lit() == "2" {
+		if redirect.Op == syntax.DplOut && redirect.Word.Lit() == "2" {
 			continue
 		}
-		if redirect.Op != syntax.Hdoc || redirect.N != nil || body != nil {
+		if (redirect.Op != syntax.Hdoc && redirect.Op != syntax.DashHdoc) || redirect.N != nil || body != nil {
 			return nil
 		}
 		body = redirect.Hdoc

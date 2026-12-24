@@ -46,6 +46,8 @@ func TestExamples(t *testing.T) {
 		{"cat heredoc", ".sh", "cat <<'END'\nNext:\n  stub run\n\nstub plain\nEND", []expectedBlock{{commands: []expectedExample{{"stub run", 3}, {"stub plain", 5}}}}},
 		{"powershell here-string", ".ps1", "Write-Info @'\r\nNext:\r\n  stub run\r\n\r\nstub plain\r\n'@", []expectedBlock{{commands: []expectedExample{{"stub run", 3}, {"stub plain", 5}}}}},
 		{"cat stderr heredoc", ".sh", "# Not in the latest release yet\ncat >&2 <<'END'\n\nstub run $HOME \\\n  --bogus\nEND", []expectedBlock{{marker: "unreleased note", commands: []expectedExample{{"stub run $HOME  --bogus", 4}}}}},
+		{"cat indented heredoc", ".sh", "cat <<-'END'\n\tstub run\n\tEND", []expectedBlock{{commands: []expectedExample{{"stub run", 2}}}}},
+		{"cat explicit stdout to stderr", ".sh", "cat 1>&2 <<'END'\nstub run\nEND", []expectedBlock{{commands: []expectedExample{{"stub run", 2}}}}},
 		{"cat file heredoc", ".sh", "cat <<'END' >file\nstub run\nEND", nil},
 		{"literal here-string", ".ps1", "Write-Info @'\r\n# Not in the latest release yet\r\nstub run $HOME \\\r\n  --bogus\r\n'@", []expectedBlock{{commands: []expectedExample{{"stub run $HOME  --bogus", 3}}}}},
 		{"installer function", ".sh", "install() {\necho 'stub nope'\n}\ninstall", []expectedBlock{{commands: []expectedExample{{"stub nope", 2}}}}},
