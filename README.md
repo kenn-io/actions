@@ -36,6 +36,12 @@ The preset does the following:
   that has no CI. Renovate ignores its own checks by default, and such a branch
   stayed pending forever. A release-age check that has not passed still counts
   as pending.
+- Keeps a branch with a pending release-age check from getting a pull request
+  (`prNotPendingHours`). Renovate's default opens one after 25 hours, which
+  starts CI before the 7 days are up. Renovate cannot turn the timeout off, so
+  the preset sets it to 10 years. A branch whose update has no release
+  timestamp, such as some Docker digests, waits until someone updates it by
+  hand.
 - Requires a release timestamp. Renovate holds a release whose registry gives no
   publish date, such as a Microsoft Container Registry image, until someone
   updates it by hand.
