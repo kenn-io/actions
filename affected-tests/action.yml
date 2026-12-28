@@ -21,7 +21,7 @@ runs:
     # The lockfile of each repository that calls this action pins this tag;
     # this repository's own lockfile does not cover it.
     - name: Set up Go for the selector
-      uses: actions/setup-go@v7.0.0 # jactionlint ignore=unpinned-uses
+      uses: actions/setup-go@v7.1.0 # jactionlint ignore=unpinned-uses
       with:
         go-version-file: ${{ github.action_path }}/go.mod
         cache-dependency-path: ${{ github.action_path }}/go.sum

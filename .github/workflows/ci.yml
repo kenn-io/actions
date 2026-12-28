@@ -176,7 +176,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: sibling-pins/go.mod
           cache-dependency-path: sibling-pins/go.sum
@@ -197,7 +197,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: go run . --root ..
       - name: Lint workflows and actions
-        uses: step-security/jactionlint@v2.2.0
+        uses: step-security/jactionlint@v2.7.2
         with:
           version: 2.4.0
           profile: default
@@ -227,7 +227,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: affected-tests/go.mod
           cache-dependency-path: affected-tests/go.sum
@@ -293,7 +293,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: release-commands/go.mod
           cache-dependency-path: release-commands/go.sum
@@ -359,7 +359,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: lts/*
       - run: npm ci --no-audit --no-fund
@@ -497,7 +497,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: lts/*
       - run: npm ci --no-audit --no-fund
