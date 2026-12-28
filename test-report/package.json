@@ -13,9 +13,9 @@
     "typecheck": "tsc -p ."
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.5",
     "esbuild": "0.28.2",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "dependencies": {
     "@actions/artifact": "6.3.1",
