@@ -43,8 +43,8 @@ The preset does the following:
   timestamp, such as some Docker digests, waits until someone updates it by
   hand.
 - Requires a release timestamp. Renovate holds a release whose registry gives no
-  publish date, such as a Microsoft Container Registry image, until someone
-  updates it by hand.
+  publish date until someone updates it by hand.
+  [Container images](#container-images) describes how images get their dates.
 - Exempts kenn-io releases (`kenn-io/*` actions and tools, `go.kenn.io/*` and
   `github.com/kenn-io/*` modules, `@kenn-io/*` packages, and
   `ghcr.io/kenn-io/*` images) from the wait and from the repository's schedule.
@@ -97,6 +97,32 @@ them, and it does not turn the Dependency Dashboard back on. When Renovate
 cannot finish an update, such as a version with a checksum it cannot update,
 the repository keeps the update enabled and says in the rule's `description`
 what to fix on the branch before merging.
+
+### Container images
+
+The preset keeps container images on the same 7-day wait:
+
+- It pins every image in a Dockerfile, Compose file, or workflow `container` or
+  `services` entry to a digest, and in Kubernetes manifests where a repository
+  turns on that manager. A bare tag such as
+  `golang:1.27` pulls whatever was pushed last, so it skips the wait.
+- It finds images in other places when they are written as
+  `name:tag@sha256:digest`: anywhere in `.github/` YAML, and in shell scripts,
+  makefiles, TOML, and Go files other than tests. An image without a digest is
+  invisible there.
+- It finds a push date for images outside Docker Hub. `gcr.io/distroless`,
+  `mcr.microsoft.com`, and `quay.io/pypa/manylinux*` dates come from those
+  registries' own APIs. `mirror.gcr.io`, uv, and gitleaks dates come from Docker
+  Hub, which has the same digests. Other images outside Docker Hub, such as
+  those on `ghcr.io`, stay on hold until the preset has a date source for them.
+- It never proposes a new Postgres major version.
+
+A rule in a repository that matches the `docker` datasource does not match the
+images that get dates from a registry's own API. Match those by package name. A
+rule that matches a `mirror.gcr.io`, uv, or gitleaks image needs `matchDepNames`,
+because the preset changes the package name. A repository that sets
+`enabledManagers` must list `custom.regex`, `dockerfile`, and `docker-compose`
+to get all of this.
 
 ### Package manager release age
 
