@@ -184,12 +184,16 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
+      - uses: jdx/mise-action@v5.6.2
+        with:
+          install: false
+      - name: Check mise.lock is up to date
+        run: mise lock --check
       - name: Check generated lint configuration
-        run: go run go.kenn.io/kit/cmd/kennlint@v0.38.0 config -check
+        run: mise run lint-config
       - name: Lint
         run: |
-          go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 \
-            custom --destination "$RUNNER_TEMP" --name custom-gcl
+          mise run custom-gcl -- --destination "$RUNNER_TEMP"
           "$RUNNER_TEMP/custom-gcl" run ./...
       # The action's own lint plugin pin must be on kit's main too.
       - name: Check this repository's sibling pins
@@ -236,14 +240,17 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test ./...
+      - uses: jdx/mise-action@v5.6.2
+        if: runner.os == 'Linux'
+        with:
+          install: false
       - name: Check generated lint configuration
         if: runner.os == 'Linux'
-        run: go run go.kenn.io/kit/cmd/kennlint@v0.38.0 config -check
+        run: mise run lint-config
       - name: Lint
         if: runner.os == 'Linux'
         run: |
-          go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 \
-            custom --destination "$RUNNER_TEMP" --name custom-gcl
+          mise run custom-gcl -- --destination "$RUNNER_TEMP"
           "$RUNNER_TEMP/custom-gcl" run ./...
       - name: Write a fixture module
         working-directory: ${{ github.workspace }}
@@ -301,12 +308,14 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
+      - uses: jdx/mise-action@v5.6.2
+        with:
+          install: false
       - name: Check generated lint configuration
-        run: go run go.kenn.io/kit/cmd/kennlint@v0.38.0 config -check
+        run: mise run lint-config
       - name: Lint
         run: |
-          go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 \
-            custom --destination "$RUNNER_TEMP" --name custom-gcl
+          mise run custom-gcl -- --destination "$RUNNER_TEMP"
           "$RUNNER_TEMP/custom-gcl" run ./...
       - name: Build a fixture release
         run: |
