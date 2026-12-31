@@ -15,7 +15,7 @@ lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64"]
 [tasks.lint-config]
 description = "Check the generated lint configuration of the Go module in this directory"
 dir = "{{cwd}}"
-tools = { "go:go.kenn.io/kit/cmd/kennlint" = "v0.38.0" }
+tools = { "go:go.kenn.io/kit/cmd/kennlint" = "v0.82.0" }
 run = "kennlint config -check"
 
 [tasks.custom-gcl]
