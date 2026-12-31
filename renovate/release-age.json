@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Hold every third-party release for 7 days before Renovate proposes it. kenn-io-only pull requests open when Renovate creates their update branches, without concurrent PR or branch limits; security fixes are exempt from the wait. Count a passed release-age check as success, so a not-pending repository opens a pull request for a branch without CI. Wait 10 years, in effect forever, before opening a pull request for a branch whose checks are still pending. Exclude TypeScript 7.0.x for svelte-check. Group npm and Bun updates into one JavaScript dependencies pull request. Remove the hourly PR limit so one scheduled run can open every group.",
+  "description": "Hold every third-party release for 7 days before Renovate proposes it. kenn-io-only pull requests open when Renovate creates their update branches, without concurrent PR or branch limits; security fixes are exempt from the wait. Count a passed release-age check as success, so a not-pending repository opens a pull request for a branch without CI. Wait 10 years, in effect forever, before opening a pull request for a branch whose checks are still pending. Exclude TypeScript 7.0.x for svelte-check. Group npm and Bun updates into one JavaScript dependencies pull request. Pin container images to digests and find push dates for images outside Docker Hub, so the wait covers them. Remove the hourly PR limit so one scheduled run can open every group.",
   "dependencyDashboard": false,
   "prHourlyLimit": 0,
   "minimumReleaseAge": "7 days",
@@ -18,7 +18,36 @@
     "prCreation": "immediate",
     "schedule": ["at any time"]
   },
+  "customDatasources": {
+    "gcr": {
+      "description": "Upload date and digest of each gcr.io tag, except the thousands that name a commit or digest.",
+      "defaultRegistryUrlTemplate": "https://gcr.io/v2/{{replace '^gcr\\.io/' '' packageName}}/tags/list",
+      "transformTemplates": ["{\"releases\": [$each(manifest, function($m, $d) { $m.tag[$not($contains($, /[0-9a-f]{40}/))].{\"version\": $, \"releaseTimestamp\": $fromMillis($number($m.timeUploadedMs)), \"digest\": $d} })]}"]
+    },
+    "mcr": {
+      "description": "Publish date and digest of each mcr.microsoft.com tag, from the catalog behind Microsoft's registry website.",
+      "defaultRegistryUrlTemplate": "https://mcr.microsoft.com/api/v1/catalog/{{replace '^mcr\\.microsoft\\.com/' '' packageName}}/tags?reg=mar",
+      "transformTemplates": ["{\"releases\": [$.{\"version\": name, \"releaseTimestamp\": lastModifiedDate, \"digest\": digest}]}"]
+    },
+    "quay": {
+      "description": "Push date and digest of the newest 100 tags of a quay.io image.",
+      "defaultRegistryUrlTemplate": "https://quay.io/api/v1/repository/{{replace '^quay\\.io/' '' packageName}}/tag/?limit=100&onlyActiveTags=true",
+      "transformTemplates": ["{\"releases\": [tags.{\"version\": name, \"releaseTimestamp\": $fromMillis(start_ts * 1000), \"digest\": manifest_digest}]}"]
+    }
+  },
   "customManagers": [
+    {
+      "description": "Images pinned as name:tag@sha256:digest in workflows, scripts, makefiles, TOML, and Go code other than tests, which Renovate's own managers do not read.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/\\.(?:sh|toml|mk)$/",
+        "/(?:^|/)Makefile$/",
+        "/(?:[^t]|[^s]t|[^e]st|[^t]est|[^_]test)\\.go$/"
+      ],
+      "matchStrings": ["(?<depName>[a-z0-9][a-z0-9._-]*(?:/[a-z0-9._-]+)*):(?<currentValue>\\w[\\w.-]*)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker"
+    },
     {
       "customType": "regex",
       "managerFilePatterns": [
@@ -36,6 +65,81 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "Pin every image to a digest. A bare tag pulls whatever was pushed last, so it skips the 7-day wait.",
+      "matchDatasources": ["docker"],
+      "matchManagers": ["docker-compose", "dockerfile", "github-actions", "kubernetes"],
+      "matchPackageNames": ["!ghcr.io/kenn-io/**"],
+      "pinDigests": true
+    },
+    {
+      "description": "Group images found by a custom manager. Repository groups usually match a built-in manager and would miss them.",
+      "matchDatasources": ["docker"],
+      "matchManagers": ["custom.regex"],
+      "groupName": "Docker images",
+      "groupSlug": "docker-images"
+    },
+    {
+      "description": "A new Postgres major needs a data migration.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["/^(?:(?:docker\\.io|index\\.docker\\.io|mirror\\.gcr\\.io)/)?(?:library/)?postgres$/"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "Renovate gets push dates only from Docker Hub. Look up images there when it has the same digests; builds still pull from the registry in the file.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["mirror.gcr.io/**"],
+      "overridePackageName": "{{replace '^mirror\\.gcr\\.io/(library/)?' '' packageName}}"
+    },
+    {
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/astral-sh/uv"],
+      "overridePackageName": "astral/uv"
+    },
+    {
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/gitleaks/gitleaks"],
+      "overridePackageName": "zricethezav/gitleaks"
+    },
+    {
+      "description": "Read push dates from the registry's own API. These images leave the docker datasource, so rules that match it no longer apply to them.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["gcr.io/distroless/**"],
+      "overrideDatasource": "custom.gcr",
+      "versioning": "exact",
+      "groupName": "Docker images",
+      "groupSlug": "docker-images"
+    },
+    {
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["mcr.microsoft.com/**"],
+      "overrideDatasource": "custom.mcr",
+      "versioning": "docker",
+      "groupName": "Docker images",
+      "groupSlug": "docker-images"
+    },
+    {
+      "description": "The Playwright image must match the npm package, so they update together.",
+      "matchPackageNames": ["mcr.microsoft.com/playwright"],
+      "groupName": "JavaScript dependencies",
+      "groupSlug": "javascript-dependencies"
+    },
+    {
+      "description": "Tags such as trixie-slim, latest, and ltsc2025 are not versions, so Renovate finds no push date for them. Exact matching finds the tag and its date.",
+      "matchDatasources": ["docker", "custom.mcr"],
+      "matchCurrentValue": "/^(?:[a-uw-z]|v[a-z])[a-z-]*[0-9]{0,4}$/",
+      "versioning": "exact"
+    },
+    {
+      "description": "A manylinux repository name fixes the glibc version. Its dated tags are rebuilds.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["quay.io/pypa/manylinux*"],
+      "overrideDatasource": "custom.quay",
+      "versioning": "regex:^(?<major>\\d{4})\\.(?<minor>\\d{2})\\.(?<patch>\\d{2})-(?<build>\\d+)$",
+      "groupName": "Docker images",
+      "groupSlug": "docker-images"
+    },
     {
       "matchPackageNames": ["j178/prek"],
       "groupName": "prek",
