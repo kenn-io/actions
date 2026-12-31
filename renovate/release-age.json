@@ -82,7 +82,7 @@
     {
       "description": "A new Postgres major needs a data migration.",
       "matchDatasources": ["docker"],
-      "matchPackageNames": ["postgres", "library/postgres", "docker.io/library/postgres", "mirror.gcr.io/library/postgres"],
+      "matchPackageNames": ["/^(?:(?:docker\\.io|index\\.docker\\.io|mirror\\.gcr\\.io)/)?(?:library/)?postgres$/"],
       "matchUpdateTypes": ["major"],
       "enabled": false
     },
