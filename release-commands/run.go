@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/spf13/pflag"
+	"go.kenn.io/kit/consolewindow"
 )
 
 // Some Cobra CLIs print bool flags as --name[=true|false].
@@ -41,7 +42,7 @@ func (cache helpCache) help(ctx context.Context, binary string, path []string) (
 	defer os.RemoveAll(home)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, append([]string{"help"}, path...)...)
+	cmd := consolewindow.CommandContext(ctx, binary, append([]string{"help"}, path...)...)
 	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
 	data, err := cmd.CombinedOutput()
 	if err != nil {
