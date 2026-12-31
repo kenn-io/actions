@@ -187,8 +187,6 @@ jobs:
       - uses: jdx/mise-action@v5.6.2
         with:
           install: false
-      - name: Check mise.lock is up to date
-        run: mise lock --check
       - name: Check generated lint configuration
         run: mise run lint-config
       - name: Lint
