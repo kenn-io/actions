@@ -63,6 +63,166 @@
       "packageNameTemplate": "j178/prek",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "description": "The golangci-lint version of a custom golangci-lint build.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(?:^|/)\\.custom-gcl\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)version: [\"']?(?<currentValue>v[^\"'\\s]+)[\"']?"
+      ],
+      "depNameTemplate": "github.com/golangci/golangci-lint/v2",
+      "datasourceTemplate": "go"
+    },
+    {
+      "description": "Plugins of a custom golangci-lint build.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(?:^|/)\\.custom-gcl\\.yml$/"
+      ],
+      "matchStrings": [
+        "- module: [\"']?(?<depName>[^\"'\\s]+)[\"']?\\n\\s+import: [\"']?[^\"'\\s]+[\"']?\\n\\s+version: [\"']?(?<currentValue>v[^\"'\\s]+)[\"']?"
+      ],
+      "datasourceTemplate": "go"
+    },
+    {
+      "description": "The fastgcl version, which must support the golangci-lint version.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(?:^|/)Makefile$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)FASTGCL_VERSION := (?<currentValue>v\\S+)"
+      ],
+      "depNameTemplate": "go.kenn.io/fastgcl",
+      "datasourceTemplate": "go"
+    },
+    {
+      "description": "Go tools that a command runs or installs at a release, such as `go run example.com/tool/cmd/name@v1.2.3`.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/(?:^|/)Makefile$/",
+        "/\\.(?:sh|mk)$/",
+        "/(?:^|/)[^/]*Dockerfile[^/]*$/",
+        "/^prek\\.toml$/",
+        "/^\\.pre-commit-config\\.ya?ml$/",
+        "/(?:[^t]|[^s]t|[^e]st|[^t]est|[^_]test)\\.go$/"
+      ],
+      "matchStrings": [
+        "(?:\\n[ \\t]+|=|\\bgo (?:run|install)(?: -\\S+)*[ \\t]+)(?<depName>(?:github\\.com|go\\.kenn\\.io|golang\\.org|gotest\\.tools)/[\\w.~-]+(?:/[\\w.~-]+)*?)(?:/cmd/[\\w./-]+)?@(?<currentValue>v\\d+\\.\\d+\\.\\d+[\\w.+-]*)"
+      ],
+      "datasourceTemplate": "go"
+    },
+    {
+      "description": "The linter version that the jactionlint and arbitre actions install.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "uses: (?:jdx|step-security)/(?<depName>jactionlint|arbitre)@[^\\n]+\\n\\s+with:\\n\\s+version: [\"']?(?<currentValue>\\d[^\"'\\s]+)"
+      ],
+      "packageNameTemplate": "jdx/{{{depName}}}",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "description": "The Bun version for StepSecurity's copy of setup-bun. Renovate reads it only for the original action.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "uses: step-security/setup-bun@[^\\n]+\\n\\s+with:\\n\\s+bun-version: [\"']?(?<currentValue>\\d[^\"'\\s]+)"
+      ],
+      "depNameTemplate": "bun",
+      "datasourceTemplate": "npm"
+    },
+    {
+      "description": "npm packages that a command runs or installs at an exact version.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/(?:^|/)Makefile$/",
+        "/\\.(?:sh|mk)$/",
+        "/(?:^|/)[^/]*Dockerfile[^/]*$/"
+      ],
+      "matchStrings": [
+        "(?:\\bnpx|\\bbunx|\\bnpm (?:install|exec))[^\\n#]*?[ \"'](?<depName>(?:@[\\w.-]+/)?[a-z][\\w.-]*)@(?<currentValue>\\d+\\.\\d+\\.\\d+[\\w.-]*)"
+      ],
+      "datasourceTemplate": "npm"
+    },
+    {
+      "description": "Python packages that a command runs or installs at an exact version.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/(?:^|/)Makefile$/",
+        "/\\.(?:sh|mk)$/",
+        "/(?:^|/)[^/]*Dockerfile[^/]*$/",
+        "/^prek\\.toml$/"
+      ],
+      "matchStrings": [
+        "[ \"'](?<depName>[a-z][\\w.-]*)==(?<currentValue>\\d+(?:\\.\\d+)+)"
+      ],
+      "datasourceTemplate": "pypi"
+    },
+    {
+      "description": "Hooks from another repository in prek.toml.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^prek\\.toml$/"
+      ],
+      "matchStrings": [
+        "repo = \"https://github\\.com/(?<depName>[^\"]+)\"\\nrev = \"(?<currentDigest>[a-f0-9]{40})\" # (?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "github-tags"
+    },
+    {
+      "description": "Versions in a GitHub release download address. The rewrite covers the whole address, so a file name that repeats the version changes too.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/(?:^|/)Makefile$/",
+        "/\\.(?:sh|mk)$/",
+        "/(?:^|/)[^/]*Dockerfile[^/]*$/"
+      ],
+      "matchStrings": [
+        "https://github\\.com/(?<depName>[\\w.-]+/[\\w.-]+)/releases/download/(?:bun-|rust-)?v?(?<currentValue>\\d+(?:\\.\\d+)+)/[^\\s\"']*"
+      ],
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^(?:bun-|rust-)?v?(?<version>\\d.*)$"
+    },
+    {
+      "description": "Any other version, with a comment on the line above that names the package.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/\\.(?:sh|mk|toml|ya?ml|ps1|py|m?js|ts)$/",
+        "/(?:^|/)Makefile$/",
+        "/(?:^|/)[^/]*Dockerfile[^/]*$/",
+        "/(?:[^t]|[^s]t|[^e]st|[^t]est|[^_]test)\\.go$/"
+      ],
+      "matchStrings": [
+        "(?:#|//) renovate: datasource=(?<datasource>docker|git-tags|github-releases|github-tags|go|golang-version|node-version|npm|pypi|python-version) depName=(?<depName>\\S+)(?: packageName=(?<packageName>\\S+))?(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\n[^\\n]*?[\\s\"'=:@/](?<currentValue>v?\\d[\\w.+-]*)"
+      ]
+    },
+    {
+      "description": "A version whose next line holds the SHA-256 of a GitHub release file. Renovate updates both.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/\\.(?:sh|mk|toml|ya?ml|ps1|py|m?js|ts)$/",
+        "/(?:^|/)Makefile$/",
+        "/(?:^|/)[^/]*Dockerfile[^/]*$/",
+        "/(?:[^t]|[^s]t|[^e]st|[^t]est|[^_]test)\\.go$/"
+      ],
+      "matchStrings": [
+        "(?:#|//) renovate: datasource=(?<datasource>github-release-attachments) depName=(?<depName>\\S+)(?: packageName=(?<packageName>\\S+))?(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\n[^\\n]*?[\\s\"'=:@/](?<currentValue>v?\\d[\\w.+-]*)[^\\n]*\\n[^\\n]*?(?<currentDigest>[a-f0-9]{64})"
+      ]
     }
   ],
   "packageRules": [
@@ -142,9 +302,41 @@
       "groupSlug": "docker-images"
     },
     {
-      "matchPackageNames": ["j178/prek"],
+      "matchPackageNames": ["j178/prek", "prek"],
       "groupName": "prek",
       "groupSlug": "prek"
+    },
+    {
+      "description": "Each fastgcl release supports one golangci-lint version, so they update together. They leave the go datasource, so a repository group for Go modules or kenn-io packages cannot split them.",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["github.com/golangci/golangci-lint/v2"],
+      "overrideDatasource": "github-releases",
+      "overridePackageName": "golangci/golangci-lint"
+    },
+    {
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["go.kenn.io/fastgcl"],
+      "overrideDatasource": "git-tags",
+      "overridePackageName": "https://github.com/kenn-io/fastgcl"
+    },
+    {
+      "matchPackageNames": ["golangci/golangci-lint", "https://github.com/kenn-io/fastgcl"],
+      "groupName": "golangci-lint",
+      "groupSlug": "golangci-lint"
+    },
+    {
+      "description": "Keep npm packages in commands at the version in package.json, such as Playwright and Bun.",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["npm"],
+      "matchPackageNames": ["!@kenn-io/**"],
+      "groupName": "JavaScript dependencies",
+      "groupSlug": "javascript-dependencies"
+    },
+    {
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["oven-sh/bun"],
+      "groupName": "JavaScript dependencies",
+      "groupSlug": "javascript-dependencies"
     },
     {
       "description": "TypeScript 7.0 does not expose the compiler API that svelte-check needs. Explicit native aliases are unaffected.",
@@ -192,7 +384,8 @@
         "github.com/kenn-io/**",
         "go.kenn.io/**",
         "@kenn-io/**",
-        "ghcr.io/kenn-io/**"
+        "ghcr.io/kenn-io/**",
+        "https://github.com/kenn-io/**"
       ],
       "minimumReleaseAge": null,
       "prCreation": "immediate",

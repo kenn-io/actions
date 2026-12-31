@@ -127,6 +127,47 @@ because the preset changes the package name. A repository that sets
 `enabledManagers` must list `custom.regex`, `dockerfile`, and `docker-compose`
 to get all of this.
 
+### Tool versions
+
+The preset also tracks tool versions that Renovate's own managers do not read.
+A repository that sets `enabledManagers` must list `custom.regex` to get this.
+
+- The golangci-lint version and the plugins in `.custom-gcl.yml`, and
+  `FASTGCL_VERSION` in a Makefile. golangci-lint and fastgcl share one pull
+  request, because each fastgcl release supports one golangci-lint version. After
+  a kit plugin update, run `kennlint config` and commit `.golangci.yml`.
+- Go tools at a release, such as
+  `go run go.kenn.io/kit/cmd/kennlint@v0.82.0`, in workflows, makefiles, shell
+  scripts, Dockerfiles, hook configs, and `go:generate` lines. Pin a release. A
+  commit has no version, so Renovate cannot update it.
+- npm packages in `npx`, `bunx`, and `npm install` commands, and Python packages
+  written as `name==1.2.3`, in the same kinds of file.
+- The `version` input of the jactionlint and arbitre actions, the `bun-version`
+  input of `step-security/setup-bun`, and hook repositories in `prek.toml`.
+- Versions in GitHub release download addresses in workflows, makefiles, shell
+  scripts, and Dockerfiles.
+
+For any other version, put a comment on the line above it:
+
+```make
+# renovate: datasource=go depName=go.kenn.io/kit
+KIT_VERSION := v0.82.0
+```
+
+The comment also takes `packageName`, `versioning`, and `extractVersion`, in that
+order. Use `extractVersion=^v(?<version>.+)$` when the release tag starts with
+`v` and the file does not.
+
+When the line after the version holds the SHA-256 of a GitHub release file, use
+`datasource=github-release-attachments`. Renovate then updates the version and
+the checksum together:
+
+```sh
+# renovate: datasource=github-release-attachments depName=docker/compose
+COMPOSE_VERSION=v5.8.0
+COMPOSE_SHA256=b8840f5008c447f41fce0a57ae3adeab42c89b1eb6e6012524bcabbfb4ffbaf6
+```
+
 ### Package manager release age
 
 Renovate's wait covers the versions it proposes. It does not cover the
