@@ -59,6 +59,8 @@ The preset does the following:
   package that a repository rule disables. To keep a fix from opening, the rule
   must also set `overridePackageName` to a name that no package has, because
   Renovate matches security fixes by package name.
+- Gives every pull request the usual title, branch name, and body, whichever
+  rule opened it.
 - Lets a lock file refresh (`lockFileMaintenance`) for npm, pnpm, Yarn, or Bun
   open without a release timestamp. A refresh has no timestamp of its own, so
   with the timestamp requirement it would sit on a pending check forever. The
