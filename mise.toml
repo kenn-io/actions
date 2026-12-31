@@ -1,0 +1,22 @@
+# The oldest release tested that reads this lockfile format.
+min_version = "2026.11.16"
+
+[settings]
+lockfile = true
+locked = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64", "windows-arm64"]
+
+# Each Go module here has its own lint configuration, so these tasks run in the
+# directory you call them from. Keep both versions in step with the version of
+# golangci-lint and of the kit plugin in the modules' .custom-gcl.yml files.
+[tasks.lint-config]
+description = "Check the generated lint configuration of the Go module in this directory"
+dir = "{{cwd}}"
+tools = { "go:go.kenn.io/kit/cmd/kennlint" = "v0.82.0" }
+run = "kennlint config -check"
+
+[tasks.custom-gcl]
+description = "Build golangci-lint with the plugins in this directory's .custom-gcl.yml"
+dir = "{{cwd}}"
+tools = { golangci-lint = "2.14.0" }
+run = "golangci-lint custom --name custom-gcl"

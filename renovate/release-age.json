@@ -317,7 +317,7 @@
       "overridePackageName": "golangci/golangci-lint"
     },
     {
-      "matchManagers": ["custom.regex"],
+      "matchManagers": ["custom.regex", "mise"],
       "matchPackageNames": ["go.kenn.io/fastgcl"],
       "overrideDatasource": "git-tags",
       "overridePackageName": "https://github.com/kenn-io/fastgcl"

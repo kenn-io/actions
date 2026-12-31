@@ -131,13 +131,20 @@ to get all of this.
 
 ### Tool versions
 
+Put a new tool in `mise.toml` and commit `mise.lock`. Renovate updates both
+without extra rules.
+
 The preset also tracks tool versions that Renovate's own managers do not read.
-A repository that sets `enabledManagers` must list `custom.regex` to get this.
+A repository that sets `enabledManagers` must list `custom.regex` to get this,
+and `mise` for the tools in `mise.toml`.
 
 - The golangci-lint version and the plugins in `.custom-gcl.yml`, and
   `FASTGCL_VERSION` in a Makefile. golangci-lint and fastgcl share one pull
   request, because each fastgcl release supports one golangci-lint version. After
   a kit plugin update, run `kennlint config` and commit `.golangci.yml`.
+- `go:go.kenn.io/fastgcl` in `mise.toml` joins the same pull request. A
+  repository rule that groups the `mise` manager would take it out again, so add
+  `"matchDepNames": ["!go:go.kenn.io/fastgcl"]` to that rule.
 - Go tools at a release, such as
   `go run go.kenn.io/kit/cmd/kennlint@v0.82.0`, in workflows, makefiles, shell
   scripts, Dockerfiles, hook configs, and `go:generate` lines. Pin a release. A
