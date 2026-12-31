@@ -55,7 +55,10 @@ The preset does the following:
   and branches still count toward the shared limits for other groups. When a
   group includes a kenn-io update, its whole branch bypasses both limits,
   including its other updates.
-- Exempts security fixes from the wait and the schedule.
+- Exempts security fixes from the wait and the schedule. They also open for a
+  package that a repository rule disables. To keep a fix from opening, the rule
+  must also set `overridePackageName` to a name that no package has, because
+  Renovate matches security fixes by package name.
 - Lets a lock file refresh (`lockFileMaintenance`) for npm, pnpm, Yarn, or Bun
   open without a release timestamp. A refresh has no timestamp of its own, so
   with the timestamp requirement it would sit on a pending check forever. The
