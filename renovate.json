@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "addLabels": ["dependencies"],
-  "extends": ["config:recommended", "schedule:weekly", "github>kenn-io/actions//renovate/release-age"],
+  "extends": ["config:recommended", "schedule:weekly", "github>kenn-io/actions//renovate/default"],
   "timezone": "America/New_York",
   "osvVulnerabilityAlerts": true,
   "prCreation": "not-pending",
@@ -27,7 +27,7 @@
       "groupSlug": "github-actions"
     },
     {
-      "description": ["Group kenn-io releases. The shared release-age preset lets them skip the wait and the weekly window."],
+      "description": ["Group kenn-io releases. The shared Renovate preset lets them skip the wait and the weekly window."],
       "matchPackageNames": ["kenn-io/**", "github.com/kenn-io/**", "go.kenn.io/**", "@kenn-io/**"],
       "groupName": "kenn-io dependencies",
       "groupSlug": "kenn-io-dependencies"
