@@ -1,0 +1,400 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "The Renovate settings that every kenn-io repository shares. Hold each third-party release for 7 days, and let security fixes and kenn-io releases skip the wait and the schedule. Exempt kenn-io releases from the pull request and branch limits. Open no pull request while a release-age check is pending, and count a passed check as success so a branch without CI still gets one. Pin container images to digests, and find push dates for images outside Docker Hub. Track versions in scripts, makefiles, workflows, and lint configs that Renovate's own managers do not read. Group JavaScript, Docker image, prek, and golangci-lint updates. Skip TypeScript 7.0.x and new Postgres majors, and hold HashiCorp OpenTofu/Terraform providers at fixed versions. Turn off the Dependency Dashboard and the hourly pull request limit.",
+  "dependencyDashboard": false,
+  "prHourlyLimit": 0,
+  "minimumReleaseAge": "7 days",
+  "minimumReleaseAgeBehaviour": "timestamp-required",
+  "internalChecksFilter": "strict",
+  "internalChecksAsSuccess": true,
+  "prNotPendingHours": 87600,
+  "npm": {
+    "lockFileMaintenance": {
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    }
+  },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "minimumReleaseAge": null,
+    "prCreation": "immediate",
+    "schedule": ["at any time"],
+    "commitMessageSuffix": "",
+    "branchTopic": "{{{depNameSanitized}}}-{{{newMajor}}}{{#if separateMinorPatch}}{{#if isPatch}}.{{{newMinor}}}{{/if}}{{/if}}{{#if separateMultipleMinor}}{{#if isMinor}}.{{{newMinor}}}{{/if}}{{/if}}.x{{#if isLockfileUpdate}}-lockfile{{/if}}",
+    "prBodyNotes": []
+  },
+  "customDatasources": {
+    "gcr": {
+      "description": "Upload date and digest of each gcr.io tag, except the thousands that name a commit or digest.",
+      "defaultRegistryUrlTemplate": "https://gcr.io/v2/{{replace '^gcr\\.io/' '' packageName}}/tags/list",
+      "transformTemplates": ["{\"releases\": [$each(manifest, function($m, $d) { $m.tag[$not($contains($, /[0-9a-f]{40}/))].{\"version\": $, \"releaseTimestamp\": $fromMillis($number($m.timeUploadedMs)), \"digest\": $d} })]}"]
+    },
+    "mcr": {
+      "description": "Publish date and digest of each mcr.microsoft.com tag, from the catalog behind Microsoft's registry website.",
+      "defaultRegistryUrlTemplate": "https://mcr.microsoft.com/api/v1/catalog/{{replace '^mcr\\.microsoft\\.com/' '' packageName}}/tags?reg=mar",
+      "transformTemplates": ["{\"releases\": [$.{\"version\": name, \"releaseTimestamp\": lastModifiedDate, \"digest\": digest}]}"]
+    },
+    "quay": {
+      "description": "Push date and digest of the newest 100 tags of a quay.io image.",
+      "defaultRegistryUrlTemplate": "https://quay.io/api/v1/repository/{{replace '^quay\\.io/' '' packageName}}/tag/?limit=100&onlyActiveTags=true",
+      "transformTemplates": ["{\"releases\": [tags.{\"version\": name, \"releaseTimestamp\": $fromMillis(start_ts * 1000), \"digest\": manifest_digest}]}"]
+    }
+  },
+  "customManagers": [
+    {
+      "description": "Images pinned as name:tag@sha256:digest in workflows, scripts, makefiles, TOML, and Go code other than tests, which Renovate's own managers do not read.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/\\.(?:sh|toml|mk)$/",
+        "/(?:^|/)Makefile$/",
+        "/(?:[^t]|[^s]t|[^e]st|[^t]est|[^_]test)\\.go$/"
+      ],
+      "matchStrings": ["(?<depName>[a-z0-9][a-z0-9._-]*(?:/[a-z0-9._-]+)*):(?<currentValue>\\w[\\w.-]*)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^prek\\.toml$/",
+        "/^\\.pre-commit-config\\.ya?ml$/",
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)[ \\t]*(?:minimum_prek_version[ \\t]*[=:]|prek-version:)[ \\t]*[\"']?v?(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "prek",
+      "packageNameTemplate": "j178/prek",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "description": "The golangci-lint version of a custom golangci-lint build.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(?:^|/)\\.custom-gcl\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)version: [\"']?(?<currentValue>v[^\"'\\s]+)[\"']?"
+      ],
+      "depNameTemplate": "github.com/golangci/golangci-lint/v2",
+      "datasourceTemplate": "go"
+    },
+    {
+      "description": "Plugins of a custom golangci-lint build.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(?:^|/)\\.custom-gcl\\.yml$/"
+      ],
+      "matchStrings": [
+        "- module: [\"']?(?<depName>[^\"'\\s]+)[\"']?\\n\\s+import: [\"']?[^\"'\\s]+[\"']?\\n\\s+version: [\"']?(?<currentValue>v[^\"'\\s]+)[\"']?"
+      ],
+      "datasourceTemplate": "go"
+    },
+    {
+      "description": "The fastgcl version, which must support the golangci-lint version.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(?:^|/)Makefile$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)FASTGCL_VERSION := (?<currentValue>v\\S+)"
+      ],
+      "depNameTemplate": "go.kenn.io/fastgcl",
+      "datasourceTemplate": "go"
+    },
+    {
+      "description": "Go tools that a command runs or installs at a release, such as `go run example.com/tool/cmd/name@v1.2.3`.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/(?:^|/)Makefile$/",
+        "/\\.(?:sh|mk)$/",
+        "/(?:^|/)[^/]*Dockerfile[^/]*$/",
+        "/^prek\\.toml$/",
+        "/^\\.pre-commit-config\\.ya?ml$/",
+        "/(?:[^t]|[^s]t|[^e]st|[^t]est|[^_]test)\\.go$/"
+      ],
+      "matchStrings": [
+        "(?:\\n[ \\t]+|=|\\bgo (?:run|install)(?: -\\S+)*[ \\t]+)(?<depName>(?:github\\.com|go\\.kenn\\.io|golang\\.org|gotest\\.tools)/[\\w.~-]+(?:/[\\w.~-]+)*?)(?:/cmd/[\\w./-]+)?@(?<currentValue>v\\d+\\.\\d+\\.\\d+[\\w.+-]*)"
+      ],
+      "datasourceTemplate": "go"
+    },
+    {
+      "description": "The linter version that the jactionlint and arbitre actions install.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "uses: (?:jdx|step-security)/(?<depName>jactionlint|arbitre)@[^\\n]+\\n\\s+with:\\n\\s+version: [\"']?(?<currentValue>\\d[^\"'\\s]+)"
+      ],
+      "packageNameTemplate": "jdx/{{{depName}}}",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "description": "The Bun version for StepSecurity's copy of setup-bun. Renovate reads it only for the original action.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "uses: step-security/setup-bun@[^\\n]+\\n\\s+with:\\n\\s+bun-version: [\"']?(?<currentValue>\\d[^\"'\\s]+)"
+      ],
+      "depNameTemplate": "bun",
+      "datasourceTemplate": "npm"
+    },
+    {
+      "description": "npm packages that a command runs or installs at an exact version.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/(?:^|/)Makefile$/",
+        "/\\.(?:sh|mk)$/",
+        "/(?:^|/)[^/]*Dockerfile[^/]*$/"
+      ],
+      "matchStrings": [
+        "(?:\\bnpx|\\bbunx|\\bnpm (?:install|exec))[^\\n#]*?[ \"'](?<depName>(?:@[\\w.-]+/)?[a-z][\\w.-]*)@(?<currentValue>\\d+\\.\\d+\\.\\d+[\\w.-]*)"
+      ],
+      "datasourceTemplate": "npm"
+    },
+    {
+      "description": "Python packages that a command runs or installs at an exact version.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/(?:^|/)Makefile$/",
+        "/\\.(?:sh|mk)$/",
+        "/(?:^|/)[^/]*Dockerfile[^/]*$/",
+        "/^prek\\.toml$/"
+      ],
+      "matchStrings": [
+        "[ \"'](?<depName>[a-z][\\w.-]*)==(?<currentValue>\\d+(?:\\.\\d+)+)"
+      ],
+      "datasourceTemplate": "pypi"
+    },
+    {
+      "description": "Hooks from another repository in prek.toml.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^prek\\.toml$/"
+      ],
+      "matchStrings": [
+        "repo = \"https://github\\.com/(?<depName>[^\"]+)\"\\nrev = \"(?<currentDigest>[a-f0-9]{40})\" # (?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "github-tags"
+    },
+    {
+      "description": "Versions in a GitHub release download address. The rewrite covers the whole address, so a file name that repeats the version changes too.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/(?:^|/)Makefile$/",
+        "/\\.(?:sh|mk)$/",
+        "/(?:^|/)[^/]*Dockerfile[^/]*$/"
+      ],
+      "matchStrings": [
+        "https://github\\.com/(?<depName>[\\w.-]+/[\\w.-]+)/releases/download/(?:bun-|rust-)?v?(?<currentValue>\\d+(?:\\.\\d+)+)/[^\\s\"']*"
+      ],
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^(?:bun-|rust-)?v?(?<version>\\d.*)$"
+    },
+    {
+      "description": "Any other version, with a comment on the line above that names the package.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/\\.(?:sh|mk|toml|ya?ml|ps1|py|m?js|ts)$/",
+        "/(?:^|/)Makefile$/",
+        "/(?:^|/)[^/]*Dockerfile[^/]*$/",
+        "/(?:[^t]|[^s]t|[^e]st|[^t]est|[^_]test)\\.go$/"
+      ],
+      "matchStrings": [
+        "(?:#|//) renovate: datasource=(?<datasource>docker|git-tags|github-releases|github-tags|go|golang-version|node-version|npm|pypi|python-version) depName=(?<depName>\\S+)(?: packageName=(?<packageName>\\S+))?(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\n[^\\n]*?[\\s\"'=:@/](?<currentValue>v?\\d[\\w.+-]*)"
+      ]
+    },
+    {
+      "description": "A version whose next line holds the SHA-256 of a GitHub release file. Renovate updates both.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.ya?ml$/",
+        "/\\.(?:sh|mk|toml|ya?ml|ps1|py|m?js|ts)$/",
+        "/(?:^|/)Makefile$/",
+        "/(?:^|/)[^/]*Dockerfile[^/]*$/",
+        "/(?:[^t]|[^s]t|[^e]st|[^t]est|[^_]test)\\.go$/"
+      ],
+      "matchStrings": [
+        "(?:#|//) renovate: datasource=(?<datasource>github-release-attachments) depName=(?<depName>\\S+)(?: packageName=(?<packageName>\\S+))?(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\n[^\\n]*?[\\s\"'=:@/](?<currentValue>v?\\d[\\w.+-]*)[^\\n]*\\n[^\\n]*?(?<currentDigest>[a-f0-9]{64})"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Pin every image to a digest. A bare tag pulls whatever was pushed last, so it skips the 7-day wait.",
+      "matchDatasources": ["docker"],
+      "matchManagers": ["docker-compose", "dockerfile", "github-actions", "kubernetes"],
+      "matchPackageNames": ["!ghcr.io/kenn-io/**"],
+      "pinDigests": true
+    },
+    {
+      "description": "Group images found by a custom manager. Repository groups usually match a built-in manager and would miss them.",
+      "matchDatasources": ["docker"],
+      "matchManagers": ["custom.regex"],
+      "groupName": "Docker images",
+      "groupSlug": "docker-images"
+    },
+    {
+      "description": "A new Postgres major needs a data migration.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["/^(?:(?:docker\\.io|index\\.docker\\.io|mirror\\.gcr\\.io)/)?(?:library/)?postgres$/"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "Renovate gets push dates only from Docker Hub. Look up images there when it has the same digests; builds still pull from the registry in the file.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["mirror.gcr.io/**"],
+      "overridePackageName": "{{replace '^mirror\\.gcr\\.io/(library/)?' '' packageName}}"
+    },
+    {
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/astral-sh/uv"],
+      "overridePackageName": "astral/uv"
+    },
+    {
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/gitleaks/gitleaks"],
+      "overridePackageName": "zricethezav/gitleaks"
+    },
+    {
+      "description": "Read push dates from the registry's own API. These images leave the docker datasource, so rules that match it no longer apply to them.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["gcr.io/distroless/**"],
+      "overrideDatasource": "custom.gcr",
+      "versioning": "exact",
+      "groupName": "Docker images",
+      "groupSlug": "docker-images"
+    },
+    {
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["mcr.microsoft.com/**"],
+      "overrideDatasource": "custom.mcr",
+      "versioning": "docker",
+      "groupName": "Docker images",
+      "groupSlug": "docker-images"
+    },
+    {
+      "description": "The Playwright image must match the npm package, so they update together.",
+      "matchPackageNames": ["mcr.microsoft.com/playwright"],
+      "groupName": "JavaScript dependencies",
+      "groupSlug": "javascript-dependencies"
+    },
+    {
+      "description": "Tags such as trixie-slim, latest, and ltsc2025 are not versions, so Renovate finds no push date for them. Exact matching finds the tag and its date.",
+      "matchDatasources": ["docker", "custom.mcr"],
+      "matchCurrentValue": "/^(?:[a-uw-z]|v[a-z])[a-z-]*[0-9]{0,4}$/",
+      "versioning": "exact"
+    },
+    {
+      "description": "A manylinux repository name fixes the glibc version. Its dated tags are rebuilds.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["quay.io/pypa/manylinux*"],
+      "overrideDatasource": "custom.quay",
+      "versioning": "regex:^(?<major>\\d{4})\\.(?<minor>\\d{2})\\.(?<patch>\\d{2})-(?<build>\\d+)$",
+      "groupName": "Docker images",
+      "groupSlug": "docker-images"
+    },
+    {
+      "matchPackageNames": ["j178/prek", "prek"],
+      "groupName": "prek",
+      "groupSlug": "prek"
+    },
+    {
+      "description": "Each fastgcl release supports one golangci-lint version, so they update together. They leave the go datasource, so a repository group for Go modules or kenn-io packages cannot split them.",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["github.com/golangci/golangci-lint/v2"],
+      "overrideDatasource": "github-releases",
+      "overridePackageName": "golangci/golangci-lint"
+    },
+    {
+      "matchManagers": ["custom.regex", "mise"],
+      "matchPackageNames": ["go.kenn.io/fastgcl"],
+      "overrideDatasource": "git-tags",
+      "overridePackageName": "https://github.com/kenn-io/fastgcl"
+    },
+    {
+      "matchPackageNames": ["golangci/golangci-lint", "https://github.com/kenn-io/fastgcl"],
+      "groupName": "golangci-lint",
+      "groupSlug": "golangci-lint"
+    },
+    {
+      "description": "Keep npm packages in commands at the version in package.json, such as Playwright and Bun.",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["npm"],
+      "matchPackageNames": ["!@kenn-io/**"],
+      "groupName": "JavaScript dependencies",
+      "groupSlug": "javascript-dependencies"
+    },
+    {
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["oven-sh/bun"],
+      "groupName": "JavaScript dependencies",
+      "groupSlug": "javascript-dependencies"
+    },
+    {
+      "description": "TypeScript 7.0 does not expose the compiler API that svelte-check needs. Explicit native aliases are unaffected.",
+      "matchDepNames": ["typescript"],
+      "matchPackageNames": ["typescript"],
+      "allowedVersions": "!/^(7\\.0\\.)/"
+    },
+    {
+      "description": "Group npm and Bun updates into one JavaScript dependencies pull request, so a repository that moves between npm, pnpm, Yarn, and Bun keeps one group. kenn-io packages stay out of it so they keep their own timing. A repository rule that sets another group wins.",
+      "matchManagers": ["npm", "bun"],
+      "matchPackageNames": ["!@kenn-io/**", "!kenn-io/**"],
+      "groupName": "JavaScript dependencies"
+    },
+    {
+      "description": "Hold HashiCorp OpenTofu/Terraform provider updates during the HCSEC-2026-64 CI investigation until HashiCorp clears release signing and resumes normal releases.",
+      "matchDatasources": ["terraform-provider"],
+      "matchPackageNames": ["/^hashicorp\\//"],
+      "enabled": false
+    },
+    {
+      "description": "Cap affected HashiCorp OpenTofu/Terraform providers at their latest pre-Dec-5 releases during HCSEC-2026-64 so vulnerability alerts or repo overrides cannot propose later versions.",
+      "matchDatasources": ["terraform-provider"],
+      "matchPackageNames": ["hashicorp/aws"],
+      "allowedVersions": "<=6.75.0"
+    },
+    {
+      "matchDatasources": ["terraform-provider"],
+      "matchPackageNames": ["hashicorp/azurerm"],
+      "allowedVersions": "<=5.16.0"
+    },
+    {
+      "matchDatasources": ["terraform-provider"],
+      "matchPackageNames": ["hashicorp/google", "hashicorp/google-beta"],
+      "allowedVersions": "<=8.12.0"
+    },
+    {
+      "matchDatasources": ["terraform-provider"],
+      "matchPackageNames": ["hashicorp/hcp"],
+      "allowedVersions": "<=0.115.0"
+    },
+    {
+      "description": "Renovate opens kenn-io-only pull requests when it creates their update branches, bypassing the release-age wait, weekly window, and concurrent PR and branch limits. A mixed group can inherit PR-opening timing from a third-party package, often the alphabetically first. Keep kenn-io updates in a separate group. A group containing a kenn-io update bypasses both limits for the whole branch. Its PR and branch still count toward the shared limits for other groups.",
+      "matchPackageNames": [
+        "kenn-io/**",
+        "github.com/kenn-io/**",
+        "go.kenn.io/**",
+        "@kenn-io/**",
+        "ghcr.io/kenn-io/**",
+        "https://github.com/kenn-io/**"
+      ],
+      "minimumReleaseAge": null,
+      "prCreation": "immediate",
+      "prConcurrentLimit": 0,
+      "branchConcurrentLimit": 0,
+      "schedule": ["at any time"]
+    }
+  ]
+}

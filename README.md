@@ -15,17 +15,21 @@ Reference each action at `@main`. The calling repository's
 `.github/workflows/actions.lock` pins it to a commit; run `gh actions-lock` to
 move that pin to the current `main`.
 
-## Renovate release-age preset
+## Shared Renovate preset
 
-[`renovate/release-age.json`](renovate/release-age.json) holds every
-third-party release for 7 days before Renovate opens or updates a pull request
-for it. Extend it from a repository's Renovate config:
+[`renovate/default.json`](renovate/default.json) holds the Renovate settings
+that every kenn-io repository shares. It sets how long a release waits, which
+updates share a pull request, how container images are pinned, where Renovate
+looks for versions, and which versions it skips. Extend it from a repository's
+Renovate config:
 
 ```json
 {
-  "extends": ["config:recommended", "github>kenn-io/actions//renovate/release-age"]
+  "extends": ["config:recommended", "github>kenn-io/actions//renovate/default"]
 }
 ```
+
+`renovate/release-age` is the old name. It works until every repository has moved.
 
 The preset does the following:
 
@@ -79,6 +83,9 @@ The preset does the following:
   The rule matches both the dependency name and package name `typescript`, so
   explicit aliases such as `"@typescript/native": "npm:typescript@7.0.2"` remain
   eligible for updates.
+- Turns off updates for HashiCorp's OpenTofu and Terraform providers, and caps
+  `aws`, `azurerm`, `google`, `google-beta`, and `hcp` at a fixed version. The
+  rules in the preset say why, and when to remove them.
 - Tracks `minimum_prek_version` in `prek.toml` and `.pre-commit-config.yaml`
   and `prek-version` in GitHub workflows alongside the mise pin. Repositories
   with an `enabledManagers` list need `custom.regex` and, for mise pins, `mise`.
