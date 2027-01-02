@@ -3,9 +3,9 @@
 lockfile_version = 5
 
 [[tools."go:go.kenn.io/kit/cmd/kennlint"]]
-version = "0.87.0"
+version = "0.88.0"
 backend = "go:go.kenn.io/kit/cmd/kennlint"
-specifiers = ["v0.87.0"]
+specifiers = ["v0.88.0"]
 
 [[tools.golangci-lint]]
 version = "2.14.0"
