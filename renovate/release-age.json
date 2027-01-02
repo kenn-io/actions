@@ -1,1 +1,1 @@
-{"extends": ["./default"]}
+{"description": "The old name of renovate/default.json. Keep this file until every repository extends the new name.", "extends": ["./default"]}

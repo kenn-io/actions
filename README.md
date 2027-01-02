@@ -29,6 +29,8 @@ Renovate config:
 }
 ```
 
+`renovate/release-age` is the old name. It works until every repository has moved.
+
 The preset does the following:
 
 - Sets `minimumReleaseAge` to 7 days with `internalChecksFilter: "strict"`, so
